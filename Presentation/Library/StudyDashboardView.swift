@@ -112,6 +112,7 @@ public struct StudyDashboardView: View {
                 StatTile(value: plan.nextSet.new, label: Loc.t("новых в наборе", "new in the set"))
                 StatTile(value: stats.inStudy, label: Loc.t("фраз в обучении", "phrases in study"))
             }
+            .frame(maxWidth: .infinity, alignment: .center)
             // Always one line, even with nothing to say — the card never changes height.
             let status = practiceStatus(stats)
             Spacer(minLength: 0)
@@ -204,19 +205,22 @@ private struct StatTile: View {
     let label: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .center, spacing: 2) {
             Text("\(value)")
-                .textStyle(Tokens.Text.title1)
+                .textStyle(Tokens.Text.largeTitle)
                 .foregroundStyle(Tokens.Content.primary)
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .contentTransition(.numericText())
             Text(label)
                 .textStyle(Tokens.Text.footnote)
                 .foregroundStyle(Tokens.Content.secondary)
+                .multilineTextAlignment(.center)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
     }
 }
