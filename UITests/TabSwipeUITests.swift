@@ -44,7 +44,6 @@ final class TabSwipeUITests: XCTestCase {
         swipe(app, left: true);  assertOn(app, "History")   // last tab: nowhere to go
         swipe(app, left: false); assertOn(app, "Get it")
         swipe(app, left: false); assertOn(app, "Say it")
-        swipe(app, left: false); assertOn(app, "See it")
         swipe(app, left: false); assertOn(app, "Study")
         swipe(app, left: false); assertOn(app, "Study")     // first tab: nowhere to go
     }

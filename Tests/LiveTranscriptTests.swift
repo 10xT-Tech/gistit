@@ -105,4 +105,33 @@ import DesignSystem
             #expect(abs(stack - single) <= 0.5 * (blocks + 1), "\(final.debugDescription) + \(pending.debugDescription): \(stack) vs \(single)")
         }
     }
+
+    @Test func directionBoundariesAlternateLabelsFromInitialDirection() {
+        let raw = "Hello.\(boundary)Привет.\(boundary)Thanks."
+        let forwardFirst = TranscriptFormatting.annotateDirectionBoundaries(
+            raw, initialReversed: false, forward: "EN → RU", reverse: "RU → EN"
+        )
+        #expect(forwardFirst == "Hello.\n\n── RU → EN ──\n\nПривет.\n\n── EN → RU ──\n\nThanks.")
+
+        let reverseFirst = TranscriptFormatting.annotateDirectionBoundaries(
+            raw, initialReversed: true, forward: "EN → RU", reverse: "RU → EN"
+        )
+        #expect(reverseFirst == "Hello.\n\n── EN → RU ──\n\nПривет.\n\n── RU → EN ──\n\nThanks.")
+    }
+
+    @Test func activeUtteranceSplitsAtLastParagraphBreak() {
+        let single = TranscriptFormatting.splitActiveUtterance("Just one sentence.")
+        #expect(single.earlier.isEmpty)
+        #expect(single.active == "Just one sentence.")
+
+        let multi = TranscriptFormatting.splitActiveUtterance("First.\n\nSecond.\n\nCurrent live line")
+        #expect(multi.earlier == "First.\n\nSecond.\n\n")
+        #expect(multi.active == "Current live line")
+    }
+
+    @Test func elapsedTimeFormatsMinutesAndHours() {
+        #expect(TranscriptFormatting.formatElapsed(0) == "00:00")
+        #expect(TranscriptFormatting.formatElapsed(65) == "01:05")
+        #expect(TranscriptFormatting.formatElapsed(3661) == "1:01:01")
+    }
 }

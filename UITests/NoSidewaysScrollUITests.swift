@@ -23,7 +23,7 @@ final class NoSidewaysScrollUITests: XCTestCase {
         ]
         app.launch()
 
-        for tab in ["Say it", "Get it", "See it"] {
+        for tab in ["Say it", "Get it"] {
             app.tab(tab).tap()
             assertStaysPut(app, screen: tab)
         }

@@ -2,29 +2,40 @@
 //  InView.swift
 //  EnglishHelper — Presentation
 //
-//  "In" screen. English voice OR typed text in any language → ONE translation into the configured
-//  target language. States: idle / listening / processing / result / error / offline.
+//  Unified "Get it" screen — brings text, clipboard, voice, photo, and Online live translation
+//  together on one page.
+//  Layout (Translate / Explain modes):
+//   • Top: SegmentedSelector (Explain | Translate | Online)
+//   • Text mode: GlassField → always-visible primary Translate/Explain button → hairline divider
+//     "or choose a source" → 4 equal stacked glass buttons (Paste / Take a photo / From library / Speak)
+//   • Photo mode (auto-runs on capture/pick): photo preview with close (×) → per-block cards or
+//     scene explanation; tapping Explain (lightbulb) on any photo block jumps to text Explain here
+//     with a one-tap "Back to photo" pill.
+//   • Online mode: collapsible Original pane + focused Translation pane + bottom controls bar.
 //
 
 import SwiftUI
-import UIKit    // UIPasteboard.changedNotification (re-arms the Paste affordance on in-app copies)
+import UIKit    // UIPasteboard.changedNotification (re-arms Paste on in-app copies)
+import PhotosUI
 import Domain
 import DesignSystem
 
 public struct InView: View {
     @State private var model: InViewModel
+    @State private var photo: PhotoTranslateViewModel
+    @State private var libraryItem: PhotosPickerItem?
     @FocusState private var fieldFocused: Bool
-    /// Dynamic-Type-scaled body line height — the single source of the "first window" height.
+    /// Dynamic-Type-scaled body line height — sizes the text box and the compact Original pane.
     @ScaledMetric(relativeTo: .body) private var bodyLineHeight = Tokens.Text.body.lineHeight
-    /// Bumped on every action-button tap — the trigger for its impact haptic (Paste AND Translate).
+    /// Bumped on every primary/paste tap for impact haptic feedback.
     @State private var actionTapCount = 0
-    /// The clipboard can change while the app is backgrounded — re-check on return to foreground.
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppUIState.self) private var ui
     @Environment(SubscriptionState.self) private var subscription
 
-    public init(model: InViewModel) {
+    public init(model: InViewModel, photo: PhotoTranslateViewModel) {
         self.model = model
+        self.photo = photo
     }
 
     public var body: some View {
@@ -32,12 +43,9 @@ public struct InView: View {
             ZStack {
                 ScreenBackground()
                 if model.mode == .online {
-                    // Online mode: the content NEVER scrolls as a whole — panes scroll internally.
-                    // It is still wrapped in a ScrollView on purpose: the navigation bar binds its
-                    // large-title behavior to the FIRST scroll view it finds, and this one cannot
-                    // move (content sized exactly to the container, bounce off) — so the title
-                    // stays fully expanded, IDENTICAL to the other screens, while the transcript
-                    // panes scroll freely without dragging the header around.
+                    // Online mode: the page NEVER scrolls as a whole — panes scroll internally.
+                    // Wrapped in a non-moving ScrollView so the navigation bar keeps its expanded
+                    // inlineLarge title identical to every other main screen.
                     GeometryReader { geometry in
                         ScrollView(.vertical) {
                             onlineSection
@@ -45,14 +53,17 @@ public struct InView: View {
                                 .frame(width: geometry.size.width, height: geometry.size.height,
                                        alignment: .top)
                         }
-                        .scrollBounceBehavior(.basedOnSize)   // both axes: sized exactly, never moves
+                        .scrollBounceBehavior(.basedOnSize)
                     }
                 } else {
                     VerticalScrollView {
                         VStack(spacing: Tokens.Space.s20) {
                             if model.needsAPIKey { apiKeyBanner }
-                            inputSection
-                            contentSection
+                            if model.showsPhoto && (photo.imageData != nil || photo.phase == .failed) {
+                                photoWorkflowSection
+                            } else {
+                                textWorkflowSection
+                            }
                         }
                         .padding(Tokens.Space.s20)
                     }
@@ -61,15 +72,8 @@ public struct InView: View {
             }
             .navigationTitle(Loc.t("Понять", "Get it"))
             .settingsTrigger()
-            // Leaving the screen (tab switch) drops an input edit the user never submitted, so the
-            // field still matches the on-screen result when they come back.
             .onDisappear { model.screenDisappeared() }
-            // Keep the Paste affordance honest: re-check the clipboard whenever the screen shows,
-            // the app returns to the foreground, or the clipboard changes while active — e.g. the
-            // Copy button on THIS screen's result card (metadata check only — no iOS paste banner).
             .onAppear { model.refreshClipboardState() }
-            // …and poll while visible: another process changing the clipboard in the
-            // foreground (Universal Clipboard, a password manager) posts NO notification.
             .task { await model.monitorClipboard() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.refreshClipboardState() }
@@ -77,172 +81,413 @@ public struct InView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
                 model.refreshClipboardState()
             }
-            .sheet(isPresented: $model.showMicPriming) { primingSheet }
+            .sheet(isPresented: $model.showMicPriming) { micPrimingSheet }
+            .sheet(isPresented: $photo.showCameraPriming) { cameraPrimingSheet }
+            .fullScreenCover(isPresented: $photo.presentCamera) {
+                CameraPicker(
+                    onImage: { data in
+                        Task {
+                            let prepared = await ImagePreparation.prepare(data) ?? data
+                            syncPhotoModeWithCurrent()
+                            model.showPhoto()
+                            photo.didCapture(prepared)
+                        }
+                    },
+                    onCancel: { photo.cameraCancelled() }
+                )
+                .ignoresSafeArea()
+            }
+            .onChange(of: libraryItem) { _, item in
+                guard let item else { return }
+                Task {
+                    syncPhotoModeWithCurrent()
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let prepared = await ImagePreparation.prepare(data) {
+                        model.showPhoto()
+                        photo.didPickFromLibrary(prepared)
+                    } else {
+                        model.showPhoto()
+                        photo.imageLoadFailed()
+                    }
+                    libraryItem = nil
+                }
+            }
             .alert(Loc.t("Сохранение", "Saving"), isPresented: saveErrorBinding) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(model.saveError ?? "")
+                Text(model.saveError ?? photo.saveError ?? "")
             }
         }
     }
 
-    /// Surface a background save failure regardless of `phase` (inline error UI is only in `.failed`).
     private var saveErrorBinding: Binding<Bool> {
-        Binding(get: { model.saveError != nil }, set: { if !$0 { model.clearSaveError() } })
+        Binding(
+            get: { model.saveError != nil || photo.saveError != nil },
+            set: {
+                if !$0 {
+                    model.clearSaveError()
+                    photo.clearSaveError()
+                }
+            }
+        )
     }
 
-    // MARK: Input
+    // MARK: Mode selector (shared across text, photo, and Online)
 
-    /// The Get-it "first window" (text-input box in Explain/Translate, Original pane in Online):
-    /// ONE exact TOTAL height everywhere — 4 body lines + the pane's s16 padding — so the button
-    /// right below it sits at the SAME position on all three screens of the section.
     private var firstWindowContentHeight: CGFloat { 4 * bodyLineHeight }
     private var firstWindowTotalHeight: CGFloat { firstWindowContentHeight + 2 * Tokens.Space.s16 }
+    private var compactOriginalContentHeight: CGFloat { 2.6 * bodyLineHeight }
 
-    /// Mode at the TOP (mirrors "Say it": the choice frames the interaction). Shared by the text
-    /// layout and the Online layout so the selector never jumps between modes.
     private var modeSelector: some View {
         SegmentedSelector(
             InViewModel.Mode.allCases,
             selected: model.mode,
             label: { $0.title },
+            badgeIcon: { option in
+                option == .online && !subscription.tier.canUseLiveTranslation ? "lock" : nil
+            },
             accessibilityID: "getit.mode",
-            onSelect: { model.selectMode($0) }
+            onSelect: { selectUnifiedMode($0) }
         )
-        // `.contain` keeps each segment's OWN label (a bare container label would overwrite
-        // every segment as "Mode", leaving VoiceOver users unable to tell the options apart).
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Loc.t("Режим", "Mode"))
     }
 
-    private var inputSection: some View {
-        // s12 spacing MUST match VoiceView's inputSection so the mode selector, field, mic, and caption
-        // land at IDENTICAL positions on both screens — no jump when switching Say it ↔ Get it.
-        VStack(spacing: Tokens.Space.s12) {
-            modeSelector
+    private func selectUnifiedMode(_ newMode: InViewModel.Mode) {
+        model.selectMode(newMode)
+        switch newMode {
+        case .explain: photo.routeMode(.explain)
+        case .translate: photo.routeMode(.translate)
+        case .online: break
+        }
+    }
 
-            // A fixed box of EXACTLY the Online Original pane's height — long text scrolls inside,
-            // the box never grows, so the buttons below never move.
-            GlassField(Loc.t("Текст на изучаемом языке", "Text in the language you're learning"),
-                       text: $model.source, accessibilityID: "getit.input",
-                       fixedHeight: firstWindowTotalHeight) {
-                fieldFocused = false
-                model.submit()
+    private func syncPhotoModeWithCurrent() {
+        photo.routeMode(model.mode == .translate ? .translate : .explain)
+    }
+
+    // MARK: Text / Idle Workflow
+
+    private var textWorkflowSection: some View {
+        VStack(spacing: Tokens.Space.s20) {
+            VStack(spacing: Tokens.Space.s12) {
+                modeSelector
+
+                if model.canReturnToPhoto && photo.imageData != nil {
+                    HStack {
+                        Button {
+                            fieldFocused = false
+                            model.returnToPhoto()
+                            syncPhotoModeWithCurrent()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text(Loc.t("Назад к фото", "Back to photo"))
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundStyle(Tokens.Content.primary)
+                            .padding(.horizontal, Tokens.Space.s12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Tokens.Fill.default))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("getit.backToPhoto")
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                GlassField(
+                    Loc.t("Текст на изучаемом языке", "Text in the language you're learning"),
+                    text: $model.source,
+                    accessibilityID: "getit.input",
+                    fixedHeight: firstWindowTotalHeight
+                ) {
+                    fieldFocused = false
+                    model.submit()
+                }
+                .focused($fieldFocused)
+
+                // Always visible, disabled until there is text to submit.
+                EHButton(
+                    actionTitle,
+                    icon: actionIcon,
+                    kind: .primary,
+                    fillWidth: true,
+                    accessibilityID: "getit.action"
+                ) {
+                    fieldFocused = false
+                    actionTapCount += 1
+                    model.submit()
+                }
+                .disabled(!actionEnabled)
+                .sensoryFeedback(.impact(weight: .medium), trigger: actionTapCount)
             }
-            .focused($fieldFocused)
 
-            // Mic + action side by side in ONE row (half width each) — same compact block as the
-            // Say-it screen, so the two screens read as one family.
-            HStack(spacing: Tokens.Space.s12) {
-                // Pill-shaped push-to-talk (same form as the action button next to it); the status
-                // caption lives inside the pill.
-                MicButton(status: micStatus, title: micCaption,
-                          onPressBegan: {
-                              fieldFocused = false
-                              model.micPressBegan()
-                          },
-                          onPressEnded: { model.micPressEnded() },
-                          onPressCancelled: { model.micPressCancelled() })
-                .accessibilityLabel(Loc.t("Микрофон", "Microphone"))
-                .accessibilityValue(model.isListening ? Loc.t("Слушаю", "Listening") : Loc.t("Готов", "Ready"))
-                // VoiceOver-only copy: for VoiceOver the control is a TOGGLE (activation can't
-                // hold), so the hints describe tap-to-start / tap-to-stop — and the stop hint names
-                // what the CURRENT mode will actually run.
-                .accessibilityHint(model.isListening
-                    ? (model.mode == .translate
-                        ? Loc.t("Коснитесь, чтобы остановить и перевести", "Tap to stop and translate")
-                        : Loc.t("Коснитесь, чтобы остановить и получить объяснение", "Tap to stop and get an explanation"))
-                    : Loc.t("Коснитесь, чтобы начать диктовку на изучаемом языке; сигнал отметит начало записи",
-                            "Tap to start dictating in the language you're learning; a tone marks the start"))
+            textContentSection
+        }
+    }
 
-                // One slot, two personas: with an EMPTY field and text on the clipboard it is the
-                // SYSTEM paste control — its tap IS the pasteboard consent, so iOS never shows the
-                // "Allow Paste?" dialog (a programmatic read prompts on every new clipboard) — or the
-                // app's own Paste button when iOS can't draw that control (`PasteAction`).
-                // Otherwise it is Translate/Explain. Every tap gives an impact haptic.
-                if model.showsPasteAction {
-                    PasteAction(accessibilityID: "getit.action") { text in
+    @ViewBuilder private var textContentSection: some View {
+        switch model.phase {
+        case .idle, .listening:
+            VStack(spacing: Tokens.Space.s12) {
+                sourceDivider
+                fourInputButtons
+                if model.mode == .explain && !subscription.tier.hasUnlimitedExplanations {
+                    Text(Loc.t("Бесплатно: 1 объяснение раз в 5 мин", "Free: 1 explanation every 5 min"))
+                        .textStyle(Tokens.Text.caption)
+                        .foregroundStyle(Tokens.Content.tertiary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, Tokens.Space.s4)
+                }
+            }
+
+        case .processing:
+            LoadingView(model.mode == .explain ? Loc.t("Объясняю…", "Explaining…") : Loc.t("Перевожу…", "Translating…"))
+                .padding(.top, Tokens.Space.s24)
+
+        case .result:
+            textResultSection
+
+        case .failed:
+            if model.needsSubscription {
+                VStack(spacing: Tokens.Space.s12) {
+                    StatusView(
+                        systemImage: "lock",
+                        title: Loc.t("Лимит бесплатного плана", "Free plan limit"),
+                        message: model.errorMessage,
+                        actionTitle: Loc.t("Оформить подписку", "Subscribe"),
+                        action: { ui.showPaywall = true }
+                    )
+                    if model.mode == .explain && model.canSubmit {
+                        EHButton(
+                            Loc.t("Перевести бесплатно", "Translate for free"),
+                            icon: "character.book.closed",
+                            kind: .glass,
+                            fillWidth: true
+                        ) {
+                            selectUnifiedMode(.translate)
+                        }
+                    }
+                }
+            } else {
+                StatusView(
+                    systemImage: model.isOffline ? "wifi.slash" : "exclamationmark.triangle",
+                    title: model.isOffline ? Loc.t("Нет соединения", "No connection") : Loc.t("Не получилось", "Something went wrong"),
+                    message: model.errorMessage,
+                    actionTitle: model.canSubmit ? Loc.t("Повторить", "Retry") : nil,
+                    action: model.canSubmit ? { model.submit() } : nil
+                )
+            }
+        }
+    }
+
+    private var sourceDivider: some View {
+        HStack(spacing: Tokens.Space.s12) {
+            Rectangle()
+                .fill(Tokens.Hairline.default)
+                .frame(height: Tokens.Hairline.width)
+            Text(Loc.t("или выберите источник", "or choose a source"))
+                .textStyle(Tokens.Text.caption)
+                .foregroundStyle(Tokens.Content.tertiary)
+                .fixedSize()
+            Rectangle()
+                .fill(Tokens.Hairline.default)
+                .frame(height: Tokens.Hairline.width)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// 4 equal-weight stacked input sources: Paste → Take a photo → From library → Speak.
+    private var fourInputButtons: some View {
+        VStack(spacing: Tokens.Space.s12) {
+            // 1. Paste (system UIPasteControl in glass style when clipboard has usable text)
+            Group {
+                if model.canPaste {
+                    PasteAction(accessibilityID: "getit.paste", style: .glass) { text in
                         fieldFocused = false
                         actionTapCount += 1
                         model.pasteIntoInput(text)
                     } onReadAndPaste: {
                         fieldFocused = false
                         actionTapCount += 1
-                        Task { await model.pasteFromClipboard() }
+                        let before = model.source
+                        Task { await model.pasteFromClipboard(replacing: before) }
                     }
                 } else {
-                    EHButton(actionTitle, icon: actionIcon, kind: .primary, fillWidth: true,
-                             accessibilityID: "getit.action") {
-                        fieldFocused = false
-                        actionTapCount += 1
-                        model.submit()
-                    }
-                    .disabled(!actionEnabled)   // EHButton dims itself when disabled
+                    EHButton(
+                        Loc.t("Вставить", "Paste"),
+                        icon: "doc.on.clipboard",
+                        kind: .glass,
+                        fillWidth: true,
+                        accessibilityID: "getit.paste"
+                    ) {}
+                    .disabled(true)
                 }
             }
-            .sensoryFeedback(.impact(weight: .medium), trigger: actionTapCount)
+
+            // 2. Camera (auto-runs on capture)
+            EHButton(
+                Loc.t("Снять фото", "Take a photo"),
+                icon: "camera",
+                kind: .glass,
+                fillWidth: true,
+                accessibilityID: "getit.camera"
+            ) {
+                fieldFocused = false
+                syncPhotoModeWithCurrent()
+                photo.cameraTapped()
+            }
+            .disabled(!CameraPicker.isAvailable || model.isListening || model.phase == .processing)
+
+            // 3. Photo library (auto-runs on pick)
+            PhotosPicker(selection: $libraryItem, matching: .images) {
+                PhotoLibraryGlassLabel()
+            }
+            .disabled(model.isListening || model.phase == .processing)
+            .opacity(model.isListening || model.phase == .processing ? 0.4 : 1)
+            .accessibilityIdentifier("getit.library")
+            .accessibilityLabel(Loc.t("Выбрать фото из галереи", "Choose a photo from the library"))
+
+            // 4. Voice push-to-talk (at the bottom for natural one-handed thumb hold)
+            MicButton(
+                status: micStatus,
+                title: micCaption,
+                kind: .glass,
+                accessibilityID: "getit.mic",
+                onPressBegan: {
+                    fieldFocused = false
+                    model.micPressBegan()
+                },
+                onPressEnded: { model.micPressEnded() },
+                onPressCancelled: { model.micPressCancelled() }
+            )
+            .accessibilityLabel(Loc.t("Говорить", "Speak"))
+            .accessibilityValue(model.isListening ? Loc.t("Слушаю", "Listening") : Loc.t("Готов", "Ready"))
+            .accessibilityHint(model.isListening
+                ? (model.mode == .translate
+                    ? Loc.t("Коснитесь, чтобы остановить и перевести", "Tap to stop and translate")
+                    : Loc.t("Коснитесь, чтобы остановить и получить объяснение", "Tap to stop and get an explanation"))
+                : Loc.t("Зажмите и говорите на изучаемом языке; сигнал отметит начало записи",
+                        "Hold and speak in the language you're learning; a tone marks the start"))
         }
     }
 
-    // MARK: Online (live translation)
+    private var textResultSection: some View {
+        VStack(spacing: Tokens.Space.s16) {
+            if let explanation = model.explanation {
+                ExplanationCardView(
+                    studied: model.sourceText,
+                    explanation: explanation,
+                    isPlaying: model.isPlaying,
+                    onPlay: { model.play() },
+                    isSaved: model.isSaved,
+                    onToggleSave: { model.toggleSave() }
+                )
+            } else if !model.translations.isEmpty {
+                translationCard(model.translations)
+            }
+            EHButton(
+                Loc.t("Новое выражение", "New phrase"),
+                icon: "arrow.triangle.2.circlepath",
+                kind: .glass,
+                fillWidth: true
+            ) {
+                photo.reset()
+                model.reset()
+            }
+        }
+    }
+
+    // MARK: Photo Workflow (unified inside Get it)
+
+    private var photoWorkflowSection: some View {
+        VStack(spacing: Tokens.Space.s16) {
+            modeSelector
+
+            PhotoWorkflowContent(
+                model: photo,
+                libraryItem: $libraryItem,
+                onClosePhoto: {
+                    photo.reset()
+                    model.showText(keepPhotoReturn: false)
+                },
+                onCameraTap: {
+                    syncPhotoModeWithCurrent()
+                    photo.cameraTapped()
+                },
+                onExplainPhrase: { phrase in
+                    model.explainPhraseFromPhoto(phrase)
+                },
+                onTranslateForFree: {
+                    selectUnifiedMode(.translate)
+                },
+                onOpenPaywall: {
+                    ui.showPaywall = true
+                }
+            )
+        }
+    }
+
+    // MARK: Online (live translation — improved reading UX)
 
     private var onlineSection: some View {
         VStack(spacing: Tokens.Space.s12) {
             modeSelector
             if model.needsLiveAPIKey { sonioxKeyBanner }
             else if liveNeedsSubscription { liveSubscriptionBanner }
-            // The controls sit BETWEEN the two transcript panes (the view's middle slot):
-            // Pause (mute/unmute the running session) · Listen (start/stop) · direction switch.
-            LiveTranscriptView(text: model.liveText, isStreaming: model.isLiveListening,
-                               smallPaneContentHeight: firstWindowContentHeight) {
-                // s8 (not s12): four controls share this row — the tighter gap buys the Listen
-                // pill the width it needs on the smallest iPhones.
-                HStack(spacing: Tokens.Space.s8) {
-                    // Pause / Resume: compact glyph — the label is VoiceOver's (and the UI tests').
-                    liveSideButton(
-                        icon: model.isLivePaused ? "play.fill" : "pause.fill",
-                        label: model.isLivePaused
-                            ? Loc.t("Дальше", "Resume", "Reprendre", "Seguir", "Weiter", "Riprendi")
-                            : Loc.t("Пауза", "Pause", "Pause", "Pausa", "Pause", "Pausa"),
-                        action: { model.toggleLivePause() }
-                    )
-                    .disabled(!model.isLiveListening || model.isLiveStopping)
 
-                    ListenButton(
-                        isListening: model.isLiveListening,
-                        isStopping: model.isLiveStopping,
-                        level: model.liveLevel,
-                        idleTitle: Loc.t("Слушать", "Listen", "Écouter", "Escuchar", "Zuhören", "Ascolta"),
-                        action: {
-                            // Free plan: Listen opens the offer instead (a running session can always stop).
-                            if liveNeedsSubscription { ui.showPaywall = true } else { model.toggleLive() }
-                        }
-                    )
-                    .disabled(model.needsLiveAPIKey)
+            LiveTranscriptView(
+                text: model.liveText,
+                isStreaming: model.isLiveListening,
+                isPaused: model.isLivePaused,
+                directionSummary: model.liveDirectionSummary,
+                originalLanguageCode: model.liveOriginalLanguageCode,
+                directionLabels: model.liveDirectionLabels,
+                initialReversed: model.liveInitialReversed,
+                elapsedAt: { model.liveElapsed(at: $0) },
+                showOriginal: model.showLiveOriginal,
+                fontSize: model.liveFontSize,
+                onToggleOriginal: { model.toggleLiveOriginal() },
+                onCycleFontSize: { model.cycleLiveFontSize() },
+                smallPaneContentHeight: compactOriginalContentHeight
+            ) {
+                VStack(spacing: Tokens.Space.s8) {
+                    if let message = model.liveErrorMessage {
+                        Text(message)
+                            .textStyle(Tokens.Text.footnote)
+                            .foregroundStyle(Tokens.Signal.error)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    HStack(spacing: Tokens.Space.s8) {
+                        LiveSideButton(
+                            icon: model.isLivePaused ? "play.fill" : "pause.fill",
+                            label: model.isLivePaused
+                                ? Loc.t("Дальше", "Resume", "Reprendre", "Seguir", "Weiter", "Riprendi")
+                                : Loc.t("Пауза", "Pause", "Pause", "Pausa", "Pause", "Pausa"),
+                            action: { model.toggleLivePause() }
+                        )
+                        .disabled(!model.isLiveListening || model.isLiveStopping)
 
-                    // Direction toggle (default studied → native). On a running session it draws a
-                    // divider and continues in the opposite direction; idle — just the setting.
-                    directionToggle
-                }
-                if let message = model.liveErrorMessage {
-                    Text(message)
-                        .textStyle(Tokens.Text.footnote)
-                        .foregroundStyle(Tokens.Signal.error)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        ListenButton(
+                            isListening: model.isLiveListening,
+                            isStopping: model.isLiveStopping,
+                            level: model.liveLevel,
+                            idleTitle: Loc.t("Слушать", "Listen", "Écouter", "Escuchar", "Zuhören", "Ascolta"),
+                            action: {
+                                if liveNeedsSubscription { ui.showPaywall = true } else { model.toggleLive() }
+                            }
+                        )
+                        .disabled(model.needsLiveAPIKey)
+
+                        directionToggle
+                    }
                 }
             }
         }
     }
 
-    /// A 50×50 glass glyph flanking the Listen pill (Pause / New). Dims itself when disabled —
-    /// `.buttonStyle(.plain)` doesn't (same rationale as EHButton).
-    private func liveSideButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
-        LiveSideButton(icon: icon, label: label, action: action)
-    }
-
-    /// The language-direction SWITCH: two positions (left = studied, right = native); the GREEN
-    /// highlight marks the language being LISTENED TO — the same live green as the Listen pill —
-    /// and slides left↔right on tap. Green on EN = hearing EN, translating into RU; and vice versa.
     private var directionToggle: some View {
         DirectionSwitch(
             leftLabel: StudiedLanguage.current.abbreviation,
@@ -260,7 +505,6 @@ public struct InView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: model.isLiveReversed)
     }
 
-    /// Online translation is a subscriber feature (App Store build, free plan). Never blocks stopping.
     private var liveNeedsSubscription: Bool {
         !subscription.tier.canUseLiveTranslation && !model.isLiveListening
     }
@@ -294,12 +538,13 @@ public struct InView: View {
         .glassPanel(cornerRadius: Tokens.Radius.control)
     }
 
-    /// Enabled with something to do (input to submit OR clipboard to paste) and not mid-request/listening.
+    // MARK: Derived labels & states
+
+    /// Always checks text presence — Paste is its own dedicated button now.
     private var actionEnabled: Bool {
-        model.hasActionAvailable && model.phase != .processing && !model.isListening
+        model.canSubmit && model.phase != .processing && !model.isListening
     }
 
-    // (The PASTE persona is the system control — its label/icon come from iOS, not from here.)
     private var actionTitle: String {
         model.mode == .explain ? Loc.t("Объяснить", "Explain") : Loc.t("Перевести", "Translate")
     }
@@ -308,115 +553,26 @@ public struct InView: View {
         model.mode == .explain ? "lightbulb" : "character.book.closed"
     }
 
-    // The empty-state hint adapts to the selected mode: Explain describes the nuance breakdown,
-    // Translate describes a faithful translation.
-    private var idleIcon: String {
-        model.mode == .explain ? "lightbulb" : "character.book.closed"
-    }
-
-    private var idleTitle: String {
-        model.mode == .explain
-            ? Loc.t("Что это значит?", "What does it mean?",
-                    "Qu'est-ce que ça veut dire ?", "¿Qué significa?",
-                    "Was bedeutet das?", "Cosa significa?")
-            : Loc.t("Нужен перевод?", "Need a translation?",
-                    "Besoin d'une traduction ?", "¿Necesitas una traducción?",
-                    "Brauchst du eine Übersetzung?", "Ti serve una traduzione?")
-    }
-
-    private var idleMessage: String {
-        model.mode == .explain
-            ? Loc.t(
-                "Введите или надиктуйте фразу — объясню, что она означает в живой языковой среде: смысл и оттенок, насколько формально или резко звучит и с чем это можно сравнить.",
-                "Type or dictate a phrase — I'll explain what it really means in real-world use: its sense and nuance, how formal or blunt it sounds, and what it compares to.",
-                "Saisissez ou dictez une phrase — j'expliquerai ce qu'elle veut vraiment dire dans la langue vivante : son sens et sa nuance, son registre (formel ou direct) et à quoi la comparer.",
-                "Escribe o dicta una frase — te explicaré qué significa de verdad en el uso real del idioma: su sentido y matiz, qué tan formal o brusca suena y con qué se puede comparar.",
-                "Tippe oder diktiere eine Phrase – ich erkläre, was sie im echten Sprachgebrauch wirklich bedeutet: Sinn und Nuance, wie förmlich oder direkt sie klingt und womit sie vergleichbar ist.",
-                "Scrivi o detta una frase: ti spiegherò cosa significa davvero nell'uso reale della lingua: senso e sfumatura, quanto suona formale o diretta e a cosa si può paragonare.")
-            : Loc.t(
-                "Введите или надиктуйте фразу — дам точный перевод по смыслу на изучаемый и родной язык.",
-                "Type or dictate a phrase — I'll give a faithful translation in the language you're learning and your own.",
-                "Saisissez ou dictez une phrase — j'en donnerai une traduction fidèle dans la langue que vous apprenez et dans la vôtre.",
-                "Escribe o dicta una frase — daré una traducción fiel en el idioma que estás aprendiendo y en el tuyo.",
-                "Tippe oder diktiere eine Phrase – ich gebe eine getreue Übersetzung in der Sprache, die du lernst, und in deiner eigenen.",
-                "Scrivi o detta una frase: fornirò una traduzione fedele nella lingua che stai imparando e nella tua.")
-    }
-
     private var micCaption: String {
-        // Short captions: the pill shares its row with the action button (half width each).
         switch model.micStatus {
         case .listening: Loc.t("Слушаю…", "Listening…")
         case .processing: Loc.t("Минуту…", "One moment…")
-        // "Зажмите", not "Удерживайте": the longest word must fit the HALF-width pill's line on the
-        // narrowest iPhone (~93 pt of text width), or the caption char-wraps mid-word ("Удерживайт-е").
-        case .idle: Loc.t("Зажмите и говорите", "Hold and speak")
+        case .idle: Loc.t("Говорить", "Speak")
         }
     }
 
-    // MARK: Content (state machine)
-
-    @ViewBuilder private var contentSection: some View {
-        switch model.phase {
-        case .idle:
-            if model.source.isEmpty {
-                StatusView(systemImage: idleIcon, title: idleTitle, message: idleMessage)
-                    .padding(.top, Tokens.Space.s24)
-            }
-
-        case .listening:
-            EmptyView()
-
-        case .processing:
-            LoadingView(model.mode == .explain ? Loc.t("Объясняю…", "Explaining…") : Loc.t("Перевожу…", "Translating…"))
-                .padding(.top, Tokens.Space.s24)
-
-        case .result:
-            resultSection
-
-        case .failed:
-            // No extra top padding: StatusView pads s24 internally; a second s24 pushed Retry under
-            // the tab bar in the tallest (error + Retry) state. See VoiceView for the same fix.
-            if model.needsSubscription {
-                StatusView(
-                    systemImage: "lock",
-                    title: Loc.t("Лимит бесплатного плана", "Free plan limit"),
-                    message: model.errorMessage,
-                    actionTitle: Loc.t("Оформить подписку", "Subscribe"),
-                    action: { ui.showPaywall = true }
-                )
-            } else {
-                StatusView(
-                    systemImage: model.isOffline ? "wifi.slash" : "exclamationmark.triangle",
-                    title: model.isOffline ? Loc.t("Нет соединения", "No connection") : Loc.t("Не получилось", "Something went wrong"),
-                    message: model.errorMessage,
-                    actionTitle: model.canSubmit ? Loc.t("Повторить", "Retry") : nil,
-                    action: model.canSubmit ? { model.submit() } : nil
-                )
-            }
+    private var micStatus: MicButton.Status {
+        switch model.micStatus {
+        case .idle: .idle
+        case .listening: .listening
+        case .processing: .processing
         }
     }
 
-    @ViewBuilder private var resultSection: some View {
-        VStack(spacing: Tokens.Space.s16) {
-            if let explanation = model.explanation {
-                explanationCard(explanation)
-            } else if !model.translations.isEmpty {
-                translationCard(model.translations)
-            }
-            EHButton(Loc.t("Новое выражение", "New phrase"),
-                     icon: "arrow.triangle.2.circlepath", kind: .glass, fillWidth: true) {
-                model.reset()
-            }
-        }
-    }
+    // MARK: Translation Card
 
-    /// Translate mode: the studied-language rendering is the headline (play + bookmark + the saved
-    /// study item); below it sit the translation(s) — each in the main colour with a dimmed context
-    /// note (a single line for an unambiguous word or a phrase; several when a word has distinct senses).
     private func translationCard(_ variants: [TranslationVariant]) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
-            // Mode tag (left) + action icons (right) on their own row above the source text, so the
-            // source text below keeps the FULL card width — same layout as the generation cards.
             HStack(spacing: Tokens.Space.s16) {
                 CardTagView(Loc.t("Перевод", "Translation", "Traduction", "Traducción", "Übersetzung", "Traduzione"))
                 Spacer(minLength: Tokens.Space.s8)
@@ -462,9 +618,6 @@ public struct InView: View {
 
             Rectangle().fill(Tokens.Hairline.default).frame(height: Tokens.Hairline.width)
 
-            // Each translation in the main colour, with a dimmed context note below saying which sense
-            // it fits. A single translation (unambiguous word / phrase) shows no context note. Each
-            // translation is individually copyable; a hairline separates multiple senses.
             VStack(alignment: .leading, spacing: Tokens.Space.s16) {
                 ForEach(Array(variants.enumerated()), id: \.offset) { index, variant in
                     VStack(alignment: .leading, spacing: Tokens.Space.s4) {
@@ -497,20 +650,7 @@ public struct InView: View {
         .glassPanel(cornerRadius: Tokens.Radius.card)
     }
 
-    /// Explain mode: the studied-language rendering is the headline (the study item — bookmark + play
-    /// attach to it), with the nuance broken out below in the native language. Shared card.
-    private func explanationCard(_ explanation: ExpressionExplanation) -> some View {
-        ExplanationCardView(
-            studied: model.sourceText,
-            explanation: explanation,
-            isPlaying: model.isPlaying,
-            onPlay: { model.play() },
-            isSaved: model.isSaved,
-            onToggleSave: { model.toggleSave() }
-        )
-    }
-
-    // MARK: Banners & sheets
+    // MARK: Banners & priming sheets
 
     private var apiKeyBanner: some View {
         HStack(spacing: Tokens.Space.s12) {
@@ -526,7 +666,7 @@ public struct InView: View {
         .glassPanel(cornerRadius: Tokens.Radius.control)
     }
 
-    private var primingSheet: some View {
+    private var micPrimingSheet: some View {
         VStack(spacing: Tokens.Space.s16) {
             Image(systemName: "mic.fill")
                 .font(.system(size: 44))
@@ -535,8 +675,6 @@ public struct InView: View {
             Text(Loc.t("Доступ к микрофону", "Microphone access"))
                 .textStyle(Tokens.Text.title2)
                 .foregroundStyle(Tokens.Content.primary)
-            // Honest about Online mode: unlike push-to-talk dictation, live sessions ARE recorded
-            // (that's their replay feature) — the priming copy must never claim otherwise.
             Text(Loc.t(
                 "Чтобы услышать и перевести речь, приложению нужен микрофон. Диктовка не сохраняется; онлайн-сессии записываются и остаются в Истории.",
                 "To hear and translate speech, the app needs the microphone. Dictation isn't stored; online sessions are recorded and kept in History."))
@@ -545,8 +683,6 @@ public struct InView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, Tokens.Space.s24)
             Spacer()
-            // App Review 5.1.1(iv): one neutral button that always leads to the system prompt — no
-            // "Allow" wording, no way to put the request off (hence no swipe-to-dismiss either).
             EHButton(Loc.t("Продолжить", "Continue"), kind: .primary, fillWidth: true) { model.confirmPriming() }
                 .padding(.horizontal, Tokens.Space.s20)
                 .padding(.bottom, Tokens.Space.s24)
@@ -557,19 +693,34 @@ public struct InView: View {
         .interactiveDismissDisabled()
     }
 
-    // MARK: Mapping
-
-    private var micStatus: MicButton.Status {
-        switch model.micStatus {
-        case .idle: .idle
-        case .listening: .listening
-        case .processing: .processing
+    private var cameraPrimingSheet: some View {
+        VStack(spacing: Tokens.Space.s16) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(Tokens.Content.primary)
+                .padding(.top, Tokens.Space.s32)
+            Text(Loc.t("Доступ к камере", "Camera access"))
+                .textStyle(Tokens.Text.title2)
+                .foregroundStyle(Tokens.Content.primary)
+            Text(Loc.t("Чтобы распознать английский текст на вывеске или в меню, приложению нужна камера. Фото никуда не отправляется без вашего действия.",
+                       "To read English text on a sign or menu, the app needs the camera. Nothing is sent anywhere without your action."))
+                .textStyle(Tokens.Text.body)
+                .foregroundStyle(Tokens.Content.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, Tokens.Space.s24)
+            Spacer()
+            EHButton(Loc.t("Продолжить", "Continue"), kind: .primary, fillWidth: true) { photo.confirmCameraPriming() }
+                .padding(.horizontal, Tokens.Space.s20)
+                .padding(.bottom, Tokens.Space.s24)
         }
+        .frame(maxWidth: .infinity)
+        .background(Tokens.Surface.background)
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled()
     }
 }
 
-/// Compact glass glyph button (Pause / New) flanking the Listen pill in Online mode. Fixed 50×50:
-/// it must never compete with the pill for width, whatever the label localizes to.
+/// Compact glass glyph button (Pause) flanking the Listen pill in Online mode.
 private struct LiveSideButton: View {
     let icon: String
     let label: String
@@ -590,9 +741,7 @@ private struct LiveSideButton: View {
     }
 }
 
-/// Two-position language switch for Online mode. The LIVE-GREEN capsule marks the language the
-/// microphone listens to and SLIDES between the positions on tap (whole control = one button;
-/// VoiceOver reads the full direction, e.g. "EN→RU").
+/// Two-position language switch for Online mode.
 private struct DirectionSwitch: View {
     let leftLabel: String
     let rightLabel: String

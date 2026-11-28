@@ -2,78 +2,237 @@
 //  LiveTranscriptView.swift
 //  EnglishHelper — Presentation
 //
-//  The Online-mode transcript: a SMALL pane (recognized speech, ~4 lines) above a BIG pane (live
-//  translation, all remaining height). Both auto-stick to the bottom while text streams in; the
-//  user can scroll up to read — streaming keeps appending below, and grabbing the bottom again
-//  re-engages auto-follow. The panes are POSITION-SYNCED: dragging either one scrolls the other to
-//  the same relative position (contents differ in length, so the sync is proportional).
+//  The Online-mode transcript: a collapsible compact Original pane above a greedy Translation pane,
+//  with playback/listening controls at the bottom for easy thumb reach.
+//  Features for effortless live reading:
+//   • Visual focus on the current utterance (past paragraphs secondary; active paragraph primary
+//     and slightly larger; provisional tail tertiary) + subtle top fade when scrolled.
+//   • Three font-size presets (`Aa` in the header, persisted).
+//   • Collapsible Original pane (persisted) — hides to give Translation almost the full screen.
+//   • Live status header: pulsing dot, direction ("EN → RU"), and elapsed session timer.
+//   • Floating "Jump to live" pill whenever auto-follow is paused by scrolling up.
+//   • Annotated direction dividers ("── RU → EN ──") when direction flips mid-session.
 //
-//  The committed text only ever grows, and a session can run for hours. A pane is therefore NOT one
-//  `Text` with the whole transcript (it was: laid out and drawn again in full on every update,
-//  several times a second — on the Simulator 11–200 ms an update for one to three hours of speech,
-//  32 ms for eight) but a stack of `Text`s, each a block of whole paragraphs (`TranscriptBlocks`):
-//  an update touches the last one only (1–3 ms; 10 ms at eight hours). Still a plain, non-lazy
-//  stack — the scroll sync works on the real content height.
+//  Performance invariant: committed text is cut into immutable paragraph blocks (`TranscriptBlocks`)
+//  so an 8-hour session lays out only the small open tail on each update.
 //
 
 import SwiftUI
+import UIKit
 import Domain
 import DesignSystem
 
 /// Shared scroll state of the two panes. `driverPane` is the pane the user is physically dragging —
-/// the ONLY writer of `fraction` (the other pane follows), which is what prevents feedback loops.
-/// (Top-level, not nested: the panes reference it without the view's generic parameter.)
+/// the ONLY writer of `fraction` (the other pane follows), which prevents feedback loops.
 struct LiveTranscriptSync: Equatable {
     var fraction: CGFloat = 1
     var driverPane: Int?
     var stickToBottom = true
+    /// Bumped when the user taps "Jump to live" so BOTH panes scroll to the bottom immediately.
+    var jumpToBottomToken = 0
 }
 
-struct LiveTranscriptView<Middle: View>: View {
+/// Pure formatting helpers for the live transcript (unit-tested).
+enum TranscriptFormatting {
+    static let rawBoundary = "\n\n⸻\n\n"
+
+    /// Replace raw direction dividers (`\n\n⸻\n\n`) with alternating labeled dividers
+    /// (`\n\n── RU → EN ──\n\n`, `\n\n── EN → RU ──\n\n`) starting from the session's initial direction.
+    static func annotateDirectionBoundaries(
+        _ text: String,
+        initialReversed: Bool,
+        forward: String,
+        reverse: String
+    ) -> String {
+        guard text.contains(rawBoundary) else { return text }
+        let parts = text.components(separatedBy: rawBoundary)
+        guard parts.count > 1 else { return text }
+        var out = parts[0]
+        var reversed = initialReversed
+        for segment in parts.dropFirst() {
+            reversed.toggle()
+            let label = reversed ? reverse : forward
+            out += "\n\n── \(label) ──\n\n"
+            out += segment
+        }
+        return out
+    }
+
+    /// Split a small trailing text block at the last paragraph break (`\n\n`) into earlier
+    /// (past) paragraphs and the active (current) utterance.
+    static func splitActiveUtterance(_ text: String) -> (earlier: String, active: String) {
+        guard let range = text.range(of: "\n\n", options: .backwards) else {
+            return ("", text)
+        }
+        let earlier = String(text[..<range.upperBound])
+        let active = String(text[range.upperBound...])
+        return (earlier, active)
+    }
+
+    /// Format elapsed seconds as `MM:SS` (or `H:MM:SS` for sessions ≥ 1 hour).
+    static func formatElapsed(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
+    }
+}
+
+struct LiveTranscriptView<Controls: View>: View {
     let text: LiveTranslationText
     let isStreaming: Bool
-    /// Content height of the small (Original) pane — supplied by the SCREEN so it is the same
-    /// single metric that sizes the text-modes' input box (the "first window" must match exactly).
+    let isPaused: Bool
+    let directionSummary: String
+    let originalLanguageCode: String
+    let directionLabels: (forward: String, reverse: String)
+    let initialReversed: Bool
+    let elapsedAt: (Date) -> TimeInterval
+    let showOriginal: Bool
+    let fontSize: InViewModel.LiveFontSize
+    let onToggleOriginal: () -> Void
+    let onCycleFontSize: () -> Void
+    /// Content height of the compact Original pane when expanded.
     let smallPaneContentHeight: CGFloat
-    /// Rendered BETWEEN the two panes — the screen puts the Listen control (+ its error line) here.
-    @ViewBuilder let middle: () -> Middle
+    /// Rendered at the BOTTOM (above the tab bar) for effortless one-handed thumb reach.
+    @ViewBuilder let controls: () -> Controls
 
     @State private var sync = LiveTranscriptSync()
 
+    private var annotatedOriginalFinal: String {
+        TranscriptFormatting.annotateDirectionBoundaries(
+            text.originalFinal,
+            initialReversed: initialReversed,
+            forward: directionLabels.forward,
+            reverse: directionLabels.reverse
+        )
+    }
+
+    private var annotatedTranslationFinal: String {
+        TranscriptFormatting.annotateDirectionBoundaries(
+            text.translationFinal,
+            initialReversed: initialReversed,
+            forward: directionLabels.forward,
+            reverse: directionLabels.reverse
+        )
+    }
+
     var body: some View {
         VStack(spacing: Tokens.Space.s12) {
-            TranscriptPane(
-                paneID: 0,
-                title: Loc.t("Оригинал", "Original", "Original", "Original", "Original", "Originale"),
-                showsTitle: false,   // the small pane is self-evident — no header (VoiceOver keeps the name)
-                copyLabel: Loc.t("Скопировать распознанный текст", "Copy the recognized text"),
-                shareLabel: Loc.t("Поделиться распознанным текстом", "Share the recognized text"),
-                finalText: text.originalFinal,
-                pendingText: text.originalPending,
-                placeholder: isStreaming
-                    ? Loc.t("Слушаю…", "Listening…")
-                    : Loc.t("Здесь появится распознанная речь", "Recognized speech will appear here",
-                            "La parole reconnue apparaîtra ici", "El habla reconocida aparecerá aquí",
-                            "Erkannte Sprache erscheint hier", "Il parlato riconosciuto apparirà qui"),
-                fixedHeight: smallPaneContentHeight,   // the spec: a four-line window
-                sync: $sync
-            )
-            middle()
+            if showOriginal {
+                TranscriptPane(
+                    paneID: 0,
+                    title: "\(Loc.t("Оригинал", "Original")) · \(originalLanguageCode)",
+                    copyText: text.originalFinal + text.originalPending,
+                    copyLabel: Loc.t("Скопировать распознанный текст", "Copy the recognized text"),
+                    shareLabel: Loc.t("Поделиться распознанным текстом", "Share the recognized text"),
+                    finalText: annotatedOriginalFinal,
+                    pendingText: text.originalPending,
+                    placeholder: isStreaming
+                        ? Loc.t("Слушаю…", "Listening…")
+                        : Loc.t("Здесь появится распознанная речь", "Recognized speech will appear here",
+                                "La parole reconnue apparaîtra ici", "El habla reconocida aparecerá aquí",
+                                "Erkannte Sprache erscheint hier", "Il parlato riconosciuto apparirà qui"),
+                    fixedHeight: smallPaneContentHeight,
+                    emphasizeCurrent: false,
+                    fontSize: .regular,
+                    showsTopFade: false,
+                    showsJumpButton: false,
+                    sync: $sync,
+                    headerLeading: {
+                        Text("\(Loc.t("Оригинал", "Original").uppercased()) · \(originalLanguageCode)")
+                            .textStyle(Tokens.Text.caption2)
+                            .foregroundStyle(Tokens.Content.tertiary)
+                    },
+                    headerExtraTrailing: {
+                        Button(action: onToggleOriginal) {
+                            Text(Loc.t("Скрыть", "Hide"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Tokens.Content.primary)
+                                .padding(.horizontal, Tokens.Space.s8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Tokens.Fill.default))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("online.hideOriginal")
+                        .accessibilityLabel(Loc.t("Скрыть оригинал", "Hide original"))
+                    }
+                )
+            }
+
             TranscriptPane(
                 paneID: 1,
                 title: Loc.t("Перевод", "Translation", "Traduction", "Traducción", "Übersetzung", "Traduzione"),
+                copyText: text.translationFinal + text.translationPending,
                 copyLabel: Loc.t("Скопировать перевод", "Copy translation"),
                 shareLabel: Loc.t("Поделиться переводом", "Share translation"),
-                finalText: text.translationFinal,
+                finalText: annotatedTranslationFinal,
                 pendingText: text.translationPending,
                 placeholder: isStreaming
                     ? Loc.t("Перевожу…", "Translating…")
                     : Loc.t("Здесь побежит перевод в реальном времени", "The live translation will run here",
                             "La traduction en direct défilera ici", "La traducción en vivo correrá aquí",
                             "Die Live-Übersetzung läuft hier", "La traduzione dal vivo scorrerà qui"),
-                fixedHeight: nil,                                // the rest of the screen
-                sync: $sync
+                fixedHeight: nil,
+                emphasizeCurrent: true,
+                fontSize: fontSize,
+                showsTopFade: true,
+                showsJumpButton: true,
+                sync: $sync,
+                headerLeading: {
+                    HStack(spacing: Tokens.Space.s8) {
+                        if isStreaming && !isPaused {
+                            Circle()
+                                .fill(Tokens.Signal.live)
+                                .frame(width: 7, height: 7)
+                        }
+                        Text(directionSummary)
+                            .textStyle(Tokens.Text.caption2)
+                            .foregroundStyle(Tokens.Content.tertiary)
+                        sessionTimerView
+                    }
+                },
+                headerExtraTrailing: {
+                    HStack(spacing: Tokens.Space.s8) {
+                        if !showOriginal {
+                            Button(action: onToggleOriginal) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "eye")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(Loc.t("Оригинал", "Original"))
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                .foregroundStyle(Tokens.Content.primary)
+                                .padding(.horizontal, Tokens.Space.s8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Tokens.Fill.default))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("online.showOriginal")
+                            .accessibilityLabel(Loc.t("Показать оригинал", "Show original"))
+                        }
+                        Button(action: onCycleFontSize) {
+                            Text("Aa")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(fontSize == .regular ? Tokens.Content.secondary : Tokens.Content.onInvert)
+                                .padding(.horizontal, Tokens.Space.s8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule().fill(fontSize == .regular ? Tokens.Fill.default : Tokens.Surface.invert)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("online.fontSize")
+                        .accessibilityLabel(Loc.t("Размер текста", "Text size"))
+                        .accessibilityValue(fontSize.rawValue)
+                    }
+                }
             )
+
+            controls()
         }
         // A NEW session starts with fresh text — re-engage auto-follow even if the user had
         // scrolled away (and paused it) during the previous session.
@@ -81,27 +240,45 @@ struct LiveTranscriptView<Middle: View>: View {
             if streaming { sync = LiveTranscriptSync() }
         }
     }
+
+    @ViewBuilder private var sessionTimerView: some View {
+        let hasElapsed = isStreaming || elapsedAt(.now) > 0
+        if hasElapsed {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let elapsed = elapsedAt(context.date)
+                Text(TranscriptFormatting.formatElapsed(elapsed))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Tokens.Content.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Tokens.Fill.default))
+            }
+        }
+    }
 }
 
-/// One scrollable transcript pane. Committed text renders primary; the provisional (pending) tail
-/// renders tertiary and is replaced live as recognition firms up.
-private struct TranscriptPane: View {
+/// One scrollable transcript pane. Committed text renders in immutable paragraph blocks; when
+/// `emphasizeCurrent` is true, earlier paragraphs recede to `Content.secondary` while the active
+/// utterance stands out in `Content.primary` at the chosen font scale.
+private struct TranscriptPane<HeaderLeading: View, HeaderExtraTrailing: View>: View {
     let paneID: Int
-    /// Used for the on-pane header (when `showsTitle`) AND always for the VoiceOver label.
     let title: String
-    var showsTitle = true
-    /// VoiceOver label of the pane's copy-to-clipboard button.
+    let copyText: String
     let copyLabel: String
     let shareLabel: String
     let finalText: String
     let pendingText: String
     let placeholder: String
-    /// Non-nil = fixed content height (the small pane); nil = greedy (the big pane).
     let fixedHeight: CGFloat?
+    let emphasizeCurrent: Bool
+    let fontSize: InViewModel.LiveFontSize
+    let showsTopFade: Bool
+    let showsJumpButton: Bool
     @Binding var sync: LiveTranscriptSync
+    @ViewBuilder let headerLeading: () -> HeaderLeading
+    @ViewBuilder let headerExtraTrailing: () -> HeaderExtraTrailing
 
     @State private var position = ScrollPosition()
-    /// Scrollable span (content − container, ≥ 0) — needed to turn the shared fraction into an offset.
     @State private var span: CGFloat = 0
 
     private struct PaneGeometry: Equatable {
@@ -109,58 +286,77 @@ private struct TranscriptPane: View {
         var span: CGFloat
     }
 
-    /// What the copy button puts on the clipboard: exactly the visible transcript.
-    private var copyText: String {
-        (finalText + pendingText).trimmingCharacters(in: .whitespacesAndNewlines)
+    private var hasContent: Bool {
+        !finalText.isEmpty || !pendingText.isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            if showsTitle {
-                HStack {
-                    Text(title.uppercased())
-                        .textStyle(Tokens.Text.caption2)
-                        .foregroundStyle(Tokens.Content.tertiary)
-                    Spacer(minLength: Tokens.Space.s8)
-                    if !copyText.isEmpty {
-                        HStack(spacing: Tokens.Space.s16) {
-                            CopyButton(copyText, style: .icon, accessibilityLabel: copyLabel)
-                            ShareButton(copyText, style: .icon, accessibilityLabel: shareLabel)
-                        }
-                    }
-                }
-            }
-
-            // A plain vertical ScrollView, NOT `VerticalScrollView`: that one pins its content to the
-            // nearest container's width (`containerRelativeFrame`), which for a pane nested in a
-            // non-scrolling layout is the whole screen — the text then outgrew the card and pushed both
-            // panes past the screen edges. Here the pane's own width already bounds the text.
-            ScrollView(.vertical) {
-                transcriptText
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            // The headerless (Original) pane gets floating copy + share icons in its top-right corner.
-            .overlay(alignment: .topTrailing) {
-                if !showsTitle, !copyText.isEmpty {
-                    HStack(spacing: Tokens.Space.s16) {
+            HStack(spacing: Tokens.Space.s8) {
+                headerLeading()
+                Spacer(minLength: Tokens.Space.s4)
+                headerExtraTrailing()
+                if !copyText.isEmpty {
+                    HStack(spacing: Tokens.Space.s12) {
                         CopyButton(copyText, style: .icon, accessibilityLabel: copyLabel)
                         ShareButton(copyText, style: .icon, accessibilityLabel: shareLabel)
                     }
                 }
             }
+
+            // A plain vertical ScrollView, NOT `VerticalScrollView`: that one pins its content to the
+            // nearest container's width (`containerRelativeFrame`). Here the pane's own width bounds it.
+            ScrollView(.vertical) {
+                transcriptText
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, showsTopFade && span > 16 ? Tokens.Space.s8 : 0)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .mask {
+                if showsTopFade && span > 16 {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 22)
+                        Color.black
+                    }
+                } else {
+                    Color.black
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if showsJumpButton && !sync.stickToBottom && hasContent {
+                    Button {
+                        sync.stickToBottom = true
+                        sync.driverPane = nil
+                        sync.jumpToBottomToken += 1
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(Loc.t("К текущему", "Jump to live"))
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(Tokens.Content.onInvert)
+                        .padding(.horizontal, Tokens.Space.s12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Tokens.Surface.invert))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, Tokens.Space.s4)
+                    .accessibilityIdentifier("online.jumpToLive")
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .animation(Tokens.Motion.quick, value: sync.stickToBottom)
             .scrollPosition($position)
             .onScrollGeometryChange(for: PaneGeometry.self) { geometry in
                 PaneGeometry(offset: geometry.contentOffset.y + geometry.contentInsets.top,
                              span: max(0, geometry.contentSize.height - geometry.containerSize.height))
             } action: { _, new in
                 span = new.span
-                // Only the pane under the user's finger drives the shared position — the follower's
-                // programmatic scrolls (which also land here) must not echo back.
                 guard sync.driverPane == paneID else { return }
                 let fraction = new.span > 0 ? min(1, max(0, new.offset / new.span)) : 1
                 sync.fraction = fraction
-                // Reaching the bottom re-engages auto-follow; anywhere above it pauses it.
                 sync.stickToBottom = new.span <= 0 || fraction >= 0.98
             }
             .onScrollPhaseChange { _, newPhase in
@@ -171,12 +367,15 @@ private struct TranscriptPane: View {
                 }
             }
             .onChange(of: sync.fraction) { _, fraction in
-                // Follow the OTHER pane's drag proportionally.
                 guard let driver = sync.driverPane, driver != paneID else { return }
                 position.scrollTo(y: fraction * span)
             }
+            .onChange(of: sync.jumpToBottomToken) { _, _ in
+                withAnimation(Tokens.Motion.quick) {
+                    position.scrollTo(edge: .bottom)
+                }
+            }
             .onChange(of: ShownText(final: finalText, pending: pendingText)) { _, _ in
-                // New streamed text: keep the bottom in view unless the user scrolled away.
                 guard sync.stickToBottom, sync.driverPane == nil else { return }
                 position.scrollTo(edge: .bottom)
             }
@@ -186,24 +385,28 @@ private struct TranscriptPane: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Tokens.Space.s16)
         .glassPanel(cornerRadius: Tokens.Radius.card)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title): \(finalText) \(pendingText)")
     }
 
-    /// What the pane shows — compared, not concatenated, to notice new text.
     private struct ShownText: Equatable {
         let final: String
         let pending: String
     }
 
     @ViewBuilder private var transcriptText: some View {
-        if finalText.isEmpty && pendingText.isEmpty {
+        if !hasContent {
             Text(placeholder)
                 .textStyle(Tokens.Text.body)
                 .foregroundStyle(Tokens.Content.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            TranscriptText(finalText: finalText, pendingText: pendingText)
+            TranscriptText(
+                finalText: finalText,
+                pendingText: pendingText,
+                emphasizeCurrent: emphasizeCurrent,
+                fontSize: fontSize
+            )
         }
     }
 }
@@ -220,16 +423,10 @@ private struct TranscriptPane: View {
 /// Cut INCREMENTALLY (`take`): the text only grows, so each update reads what came after the last
 /// closed block — not the whole transcript again, which is the cost this type exists to remove.
 struct TranscriptBlocks: Equatable {
-    /// About two minutes of speech: an hour is a few dozen `Text`s, and laying out the open one on
-    /// every update is nothing.
     static let blockSize = 2_000
 
-    /// Finished blocks, each with its trailing line break.
     private(set) var closed: [String] = []
-    /// The text still being written (empty right after a break that closed a block) — the
-    /// provisional tail follows it.
     private(set) var open = ""
-    /// UTF-8 length of the text the closed blocks were cut from, both line breaks of each included.
     private var closedLength = 0
 
     init() {}
@@ -238,8 +435,6 @@ struct TranscriptBlocks: Equatable {
         take(text, blockSize: blockSize)
     }
 
-    /// The text as it is now: the same text grown (the usual case — only its new end is read), or
-    /// another one (a new session), cut from the start.
     mutating func take(_ text: String, blockSize: Int = TranscriptBlocks.blockSize) {
         if !isCutFromTheStart(of: text) {
             closed = []
@@ -253,7 +448,7 @@ struct TranscriptBlocks: Equatable {
             let next = utf8.index(after: index)
             size += 1
             if size >= blockSize, utf8[index] == 0x0A, next != utf8.endIndex, utf8[next] == 0x0A {
-                closed.append(String(text[start..<next]))      // through the FIRST line break
+                closed.append(String(text[start..<next]))
                 closedLength += size + 1
                 start = utf8.index(after: next)
                 index = start
@@ -265,9 +460,6 @@ struct TranscriptBlocks: Equatable {
         open = String(text[start...])
     }
 
-    /// Whether `text` still begins with what the closed blocks were cut from. Told by the LAST
-    /// closed block being where it was (comparing the whole beginning would read the whole
-    /// transcript on every update).
     private func isCutFromTheStart(of text: String) -> Bool {
         guard let last = closed.last else { return true }
         let utf8 = text.utf8
@@ -278,38 +470,67 @@ struct TranscriptBlocks: Equatable {
     }
 }
 
-/// A pane's transcript: committed text primary, the provisional tail tertiary, replaced live as
-/// recognition firms up. One `Text` per block — see the file header.
+/// A pane's transcript: committed text cut into immutable paragraph blocks, with optional visual
+/// focus on the active utterance and scalable subtitle font presets.
 struct TranscriptText: View {
     let finalText: String
     let pendingText: String
     var blockSize = TranscriptBlocks.blockSize
+    var emphasizeCurrent = false
+    var fontSize: InViewModel.LiveFontSize = .regular
 
-    /// The blocks cut so far, kept between updates. A reference filled in while the body is
-    /// evaluated — it holds nothing the view should be redrawn for.
     @State private var cut = Cut()
 
     private final class Cut {
         var blocks = TranscriptBlocks()
     }
 
+    private var pastFont: Font {
+        let base: CGFloat = switch fontSize {
+        case .regular: Tokens.Text.body.size
+        case .large: 18.5
+        case .subtitles: 20
+        }
+        return Font(UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: base, weight: .regular)))
+    }
+
+    private var activeFont: Font {
+        let base: CGFloat = switch fontSize {
+        case .regular: 18
+        case .large: 21
+        case .subtitles: 24
+        }
+        return Font(UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: base, weight: .medium)))
+    }
+
+    private var pendingFont: Font {
+        let base: CGFloat = switch fontSize {
+        case .regular: 18
+        case .large: 21
+        case .subtitles: 24
+        }
+        return Font(UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: base, weight: .regular)))
+    }
+
     var body: some View {
         let blocks = blocks(of: finalText)
-        // Right after a break that closed a block there is nothing below it yet: the line the next
-        // words will stand on is kept (the one `Text` drew it too), so the pane doesn't jump.
         let open = blocks.open.isEmpty && pendingText.isEmpty && !blocks.closed.isEmpty ? " " : blocks.open
-        // The spacing between two `Text`s = the line spacing inside one: together with the line
-        // break each closed block keeps, the stack is the single `Text`, line for line.
+        let pastColor = emphasizeCurrent ? Tokens.Content.secondary : Tokens.Content.primary
         VStack(alignment: .leading, spacing: Tokens.Text.body.lineSpacing) {
             ForEach(blocks.closed.indices, id: \.self) { index in
-                ClosedBlock(text: blocks.closed[index])
+                ClosedBlock(text: blocks.closed[index], emphasizedMode: emphasizeCurrent, fontSize: fontSize)
                     .equatable()
             }
-            // The open text and the tail stay in ONE Text (interpolation, not `+` — deprecated in
-            // iOS 26): the tail continues the line the committed text ends on.
-            Text("\(Text(open).foregroundStyle(Tokens.Content.primary))\(Text(pendingText).foregroundStyle(Tokens.Content.tertiary))")
-                .textStyle(Tokens.Text.body)
-                .fixedSize(horizontal: false, vertical: true)
+            if emphasizeCurrent {
+                let split = TranscriptFormatting.splitActiveUtterance(open)
+                Text("\(Text(split.earlier).font(pastFont).foregroundStyle(pastColor))\(Text(split.active).font(activeFont).foregroundStyle(Tokens.Content.primary))\(Text(pendingText).font(pendingFont).foregroundStyle(Tokens.Content.tertiary))")
+                    .lineSpacing(Tokens.Text.body.lineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("\(Text(open).foregroundStyle(Tokens.Content.primary))\(Text(pendingText).foregroundStyle(Tokens.Content.tertiary))")
+                    .textStyle(Tokens.Text.body)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -318,16 +539,30 @@ struct TranscriptText: View {
         return cut.blocks
     }
 
-    /// Equatable: a block that hasn't changed (none of the closed ones ever does) is neither
-    /// rebuilt nor laid out again when the text below it grows.
+    /// Equatable: a closed block never changes, so SwiftUI skips rebuilding/laying it out as the tail grows.
     private struct ClosedBlock: View, Equatable {
         let text: String
+        let emphasizedMode: Bool
+        let fontSize: InViewModel.LiveFontSize
 
         var body: some View {
-            Text(text)
-                .textStyle(Tokens.Text.body)
-                .foregroundStyle(Tokens.Content.primary)
-                .fixedSize(horizontal: false, vertical: true)
+            if emphasizedMode {
+                let base: CGFloat = switch fontSize {
+                case .regular: Tokens.Text.body.size
+                case .large: 18.5
+                case .subtitles: 20
+                }
+                Text(text)
+                    .font(Font(UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: base, weight: .regular))))
+                    .lineSpacing(Tokens.Text.body.lineSpacing)
+                    .foregroundStyle(Tokens.Content.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(text)
+                    .textStyle(Tokens.Text.body)
+                    .foregroundStyle(Tokens.Content.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

@@ -35,8 +35,31 @@ public final class InViewModel {
         }
     }
 
+    /// Font size preset for the Online live-translation stream (cycles via the `Aa` control).
+    public enum LiveFontSize: String, CaseIterable, Sendable {
+        case regular, large, subtitles
+        static let storageKey = "liveFontSize"
+        static var current: LiveFontSize {
+            LiveFontSize(rawValue: Prefs.store.string(forKey: storageKey) ?? "") ?? .regular
+        }
+        public var next: LiveFontSize {
+            switch self {
+            case .regular: .large
+            case .large: .subtitles
+            case .subtitles: .regular
+            }
+        }
+    }
+
     // UI state
     public private(set) var phase: Phase = .idle
+    /// True when the unified "Get it" screen is currently displaying an active photo workflow
+    /// (camera / library / shared image) rather than the text/voice input composer.
+    public private(set) var showsPhoto = false
+    /// True when the user jumped from a photo block's Explain action into text Explain — shows a
+    /// one-tap "Back to photo" pill that restores the cached photo and its blocks without re-running.
+    public private(set) var canReturnToPhoto = false
+    private var photoReturnMode: Mode = .translate
     /// Mutated only via `selectMode`/`routeMode`/`startExplain` so the re-run/reset logic isn't
     /// bypassed. Persisted ONLY by `selectMode` (an explicit tap on the on-screen selector) — a
     /// routed change (Explain from a card/History, Share Extension, widget deep link) is
@@ -86,6 +109,20 @@ public final class InViewModel {
     /// Translation direction. FALSE (default) = studied → native; TRUE = native → studied.
     /// Session-scoped, not persisted: every app launch starts in the default direction.
     public private(set) var isLiveReversed = false
+    /// Direction the current live session STARTED in (drives alternating direction divider labels).
+    public private(set) var liveInitialReversed = false
+    /// Wall-clock start of the current unpaused stretch; nil while idle or paused.
+    public private(set) var liveActiveSince: Date?
+    /// Active seconds accumulated before the latest pause or finish (shown in the header timer).
+    public private(set) var liveElapsedBeforePause: TimeInterval = 0
+    /// Whether the Online screen shows the compact Original pane above Translation (persisted).
+    public private(set) var showLiveOriginal: Bool = {
+        Prefs.store.object(forKey: "liveShowOriginal") == nil
+            ? true
+            : Prefs.store.bool(forKey: "liveShowOriginal")
+    }()
+    /// Online transcript font size preset (persisted).
+    public private(set) var liveFontSize: LiveFontSize = LiveFontSize.current
     public private(set) var liveText = LiveTranslationText.empty
     /// Mic input level 0…1 for the on-button sound diagram.
     public private(set) var liveLevel: Float = 0
@@ -213,6 +250,12 @@ public final class InViewModel {
 
     // MARK: Paste affordance (the action button doubles as Paste while the field is empty)
 
+    /// Dedicated Paste button availability on the unified Get-it screen: enabled whenever the
+    /// clipboard holds usable text and neither dictation nor an LLM request is running.
+    public var canPaste: Bool {
+        clipboardHasText && phase != .listening && phase != .processing
+    }
+
     /// The action button renders (and acts) as PASTE: nothing to submit yet, but the clipboard has
     /// text one tap away. Pasting fills the field, which flips the button back to Translate/Explain.
     /// Suppressed while listening/processing — mid-dictation the (disabled) button keeps showing the
@@ -225,6 +268,83 @@ public final class InViewModel {
     /// (Empty field + empty clipboard = disabled Translate/Explain button.)
     public var hasActionAvailable: Bool { canSubmit || clipboardHasText }
 
+    // MARK: Unified Text ↔ Photo coordination
+
+    /// Switch the screen to the active photo workflow (camera / library / shared photo).
+    public func showPhoto() {
+        showsPhoto = true
+        canReturnToPhoto = false
+        if phase == .listening {
+            captureTask?.cancel()
+            captureTask = nil
+            phase = .idle
+        }
+        stopPlayback()
+    }
+
+    /// Return to the text/voice input composer. Pass `keepPhotoReturn: true` when stepping from a
+    /// photo block into phrase Explain so the "Back to photo" pill stays available.
+    public func showText(keepPhotoReturn: Bool = false) {
+        showsPhoto = false
+        if !keepPhotoReturn { canReturnToPhoto = false }
+    }
+
+    /// Explain a phrase picked from a photo's translated block: explains the phrase on its own
+    /// (without photo context) while keeping the photo cached for one-tap return.
+    public func explainPhraseFromPhoto(_ text: String) {
+        photoReturnMode = (mode == .online) ? .translate : mode
+        showsPhoto = false
+        canReturnToPhoto = true
+        startExplain(text: text)
+    }
+
+    /// Return from a phrase explanation back to the cached photo and its blocks.
+    public func returnToPhoto() {
+        guard canReturnToPhoto else { return }
+        canReturnToPhoto = false
+        showsPhoto = true
+        if phase == .listening {
+            captureTask?.cancel()
+            captureTask = nil
+            phase = .idle
+        }
+        stopPlayback()
+        routeMode(photoReturnMode)
+    }
+
+    /// Current live session duration (freezes while paused or finished).
+    public func liveElapsed(at now: Date = .now) -> TimeInterval {
+        if let liveActiveSince {
+            return liveElapsedBeforePause + max(0, now.timeIntervalSince(liveActiveSince))
+        }
+        return liveElapsedBeforePause
+    }
+
+    /// Current direction label for the Online header ("EN → RU" or "RU → EN").
+    public var liveDirectionSummary: String { liveDirectionLabel }
+
+    /// Language currently being listened to ("EN" or "RU") — shown in the compact Original header.
+    public var liveOriginalLanguageCode: String {
+        isLiveReversed ? TargetLanguage.current.abbreviation : StudiedLanguage.current.abbreviation
+    }
+
+    /// Forward / reverse direction labels used to annotate mid-session dividers in the transcript.
+    public var liveDirectionLabels: (forward: String, reverse: String) {
+        let studied = StudiedLanguage.current.abbreviation
+        let native = TargetLanguage.current.abbreviation
+        return ("\(studied) → \(native)", "\(native) → \(studied)")
+    }
+
+    public func toggleLiveOriginal() {
+        showLiveOriginal.toggle()
+        Prefs.store.set(showLiveOriginal, forKey: "liveShowOriginal")
+    }
+
+    public func cycleLiveFontSize() {
+        liveFontSize = liveFontSize.next
+        Prefs.store.set(liveFontSize.rawValue, forKey: LiveFontSize.storageKey)
+    }
+
     /// Look at the clipboard again (metadata only). Called on screen appear, on returning to the
     /// foreground (the clipboard changes while backgrounded), and when the field is cleared.
     public func refreshClipboardState() { clipboard.refresh() }
@@ -235,25 +355,31 @@ public final class InViewModel {
         await clipboard.monitor(every: interval)
     }
 
-    /// Fill the input with what the SYSTEM paste control delivered (its tap IS the pasteboard
-    /// consent, so no "Allow Paste?" dialog is ever shown — the reason the read doesn't happen
-    /// here). The field becoming non-empty flips the button back to Translate/Explain; the user then
-    /// submits DELIBERATELY — pasting never auto-runs the request.
+    /// Fill the input with what the Paste button delivered (for the system control its tap IS the
+    /// pasteboard consent, so no "Allow Paste?" dialog is shown) and immediately run the current
+    /// mode (Translate / Explain), matching the auto-run behavior of Camera, Library, and Speak.
     public func pasteIntoInput(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            // Nothing USABLE (empty or whitespace-only — where the clipboard still "has text"). The
-            // slot goes back to the mode action and stays there until the clipboard changes.
+            // Nothing USABLE (empty or whitespace-only — where the clipboard still "has text").
+            // Disarm Paste until the clipboard changes.
             clipboard.markUnusable()
             return
         }
         source = text
+        submit()
     }
 
     /// The app's OWN Paste button (shown when iOS can't draw the system control — `PasteAction`):
     /// read the clipboard here. iOS asks the user to allow it; a "no" leaves nothing to paste.
-    public func pasteFromClipboard() async {
+    /// Pass `replacing:` captured at tap time to allow replacing existing text while still guarding
+    /// against edits typed while iOS's permission alert is on screen.
+    public func pasteFromClipboard(replacing expected: String? = nil) async {
         let text = await clipboard.read() ?? ""
-        guard !canSubmit else { return }   // something got into the field while iOS was asking
+        if let expected {
+            guard source == expected else { return }
+        } else {
+            guard !canSubmit else { return }
+        }
         pasteIntoInput(text)
     }
 
@@ -436,6 +562,9 @@ public final class InViewModel {
         isLiveStopping = false
         isLivePaused = false
         liveClearPending = false
+        liveInitialReversed = isLiveReversed
+        liveElapsedBeforePause = 0
+        liveActiveSince = Date()
         let (from, to) = liveLanguages
         liveTask = Task { [weak self] in
             guard let self else { return }
@@ -468,6 +597,10 @@ public final class InViewModel {
             } catch {
                 self.liveErrorMessage = Self.liveMessage(for: error)
             }
+            if let started = self.liveActiveSince {
+                self.liveElapsedBeforePause += max(0, Date().timeIntervalSince(started))
+                self.liveActiveSince = nil
+            }
             self.isLiveListening = false
             self.isLiveStopping = false
             self.isLivePaused = false
@@ -490,6 +623,14 @@ public final class InViewModel {
     public func toggleLivePause() {
         guard isLiveListening, !isLiveStopping else { return }
         isLivePaused.toggle()
+        if isLivePaused {
+            if let started = liveActiveSince {
+                liveElapsedBeforePause += max(0, Date().timeIntervalSince(started))
+                liveActiveSince = nil
+            }
+        } else {
+            liveActiveSince = Date()
+        }
         liveLevel = 0
         let paused = isLivePaused
         liveActivity?.sessionPaused(paused)
@@ -531,6 +672,8 @@ public final class InViewModel {
         liveText = .empty
         liveErrorMessage = nil
         liveLevel = 0
+        liveActiveSince = nil
+        liveElapsedBeforePause = 0
     }
 
     /// Graceful stop: the session drains its final words, emits `.finished`, and the stream ends —
@@ -922,6 +1065,8 @@ public final class InViewModel {
     public func reset() {
         captureTask?.cancel(); requestTask?.cancel(); playTask?.cancel()
         phase = .idle
+        showsPhoto = false
+        canReturnToPhoto = false
         studied = nil
         translations = []
         explanation = nil

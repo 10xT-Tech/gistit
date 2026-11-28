@@ -27,8 +27,8 @@ public enum TabSwipe {
         case none               // actions on both edges: rows never switch tabs
     }
 
-    /// Tab order, left to right — MUST match the `TabView` in RootView.
-    public static let order = ["library", "camera", "out", "in", "history"]
+    /// Tab order, left to right — MUST match `RootView.tabItems`.
+    public static let order = ["library", "out", "in", "history"]
 
     public static func neighbour(of tab: String, _ direction: Direction) -> String? {
         guard let i = order.firstIndex(of: tab) else { return nil }

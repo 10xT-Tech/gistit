@@ -317,6 +317,19 @@ public enum LocCatalog {
         "No results": "Aucun résultat",
         "Search looks in the phrase, translation, example, synonyms and note.": "La recherche porte sur l'expression, la traduction, l'exemple, les synonymes et la note.",
         "Search cards": "Rechercher des cartes",
+        "or choose a source": "ou choisissez une source",
+        "Speak": "Parler",
+        "Back to photo": "Retour à la photo",
+        "Translate for free": "Traduire gratuitement",
+        "Free: 1 explanation every 5 min": "Gratuit : 1 explication toutes les 5 min",
+        "Remove photo": "Retirer la photo",
+        "Photo": "Photo",
+        "Hide": "Masquer",
+        "Original": "Original",
+        "Jump to live": "Au direct",
+        "Text size": "Taille du texte",
+        "Show original": "Afficher l'original",
+        "Hide original": "Masquer l'original",
     ]
 
     public static let es: [String: String] = [
@@ -625,6 +638,19 @@ public enum LocCatalog {
         "No results": "Sin resultados",
         "Search looks in the phrase, translation, example, synonyms and note.": "La búsqueda mira la frase, la traducción, el ejemplo, los sinónimos y la nota.",
         "Search cards": "Buscar tarjetas",
+        "or choose a source": "o elige una fuente",
+        "Speak": "Hablar",
+        "Back to photo": "Volver a la foto",
+        "Translate for free": "Traducir gratis",
+        "Free: 1 explanation every 5 min": "Gratis: 1 explicación cada 5 min",
+        "Remove photo": "Quitar foto",
+        "Photo": "Foto",
+        "Hide": "Ocultar",
+        "Original": "Original",
+        "Jump to live": "Ir al directo",
+        "Text size": "Tamaño del texto",
+        "Show original": "Mostrar original",
+        "Hide original": "Ocultar original",
     ]
 
     public static let de: [String: String] = [
@@ -933,6 +959,19 @@ public enum LocCatalog {
         "No results": "Keine Treffer",
         "Search looks in the phrase, translation, example, synonyms and note.": "Gesucht wird im Ausdruck, in der Übersetzung, im Beispiel, in den Synonymen und im Hinweis.",
         "Search cards": "Karten durchsuchen",
+        "or choose a source": "oder Quelle wählen",
+        "Speak": "Sprechen",
+        "Back to photo": "Zurück zum Foto",
+        "Translate for free": "Kostenlos übersetzen",
+        "Free: 1 explanation every 5 min": "Kostenlos: 1 Erklärung alle 5 Min.",
+        "Remove photo": "Foto entfernen",
+        "Photo": "Foto",
+        "Hide": "Ausblenden",
+        "Original": "Original",
+        "Jump to live": "Zum Live-Text",
+        "Text size": "Textgröße",
+        "Show original": "Original zeigen",
+        "Hide original": "Original ausblenden",
     ]
 
     public static let it: [String: String] = [
@@ -1241,5 +1280,18 @@ public enum LocCatalog {
         "No results": "Nessun risultato",
         "Search looks in the phrase, translation, example, synonyms and note.": "La ricerca guarda la frase, la traduzione, l'esempio, i sinonimi e la nota.",
         "Search cards": "Cerca schede",
+        "or choose a source": "o scegli una fonte",
+        "Speak": "Parla",
+        "Back to photo": "Torna alla foto",
+        "Translate for free": "Traduci gratis",
+        "Free: 1 explanation every 5 min": "Gratis: 1 spiegazione ogni 5 min",
+        "Remove photo": "Rimuovi foto",
+        "Photo": "Foto",
+        "Hide": "Nascondi",
+        "Original": "Originale",
+        "Jump to live": "Al testo live",
+        "Text size": "Dimensione testo",
+        "Show original": "Mostra originale",
+        "Hide original": "Nascondi originale",
     ]
 }

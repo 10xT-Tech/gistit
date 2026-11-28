@@ -32,6 +32,7 @@ import Foundation
             .deletingLastPathComponent()    // …/Tests
             .deletingLastPathComponent()    // repo root
             .appending(path: layer)
+            .resolvingSymlinksInPath()
     }
 
     @Test func domainImportsOnlyFoundation() throws {

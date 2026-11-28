@@ -14,6 +14,7 @@ import SwiftUI
 
 struct PasteAction: View {
     let accessibilityID: String
+    var style: EHPasteButton.Style = .primary
     /// The system control delivered the clipboard's text.
     let onPaste: @MainActor (String) -> Void
     /// The app's own button was tapped: read the clipboard and paste.
@@ -21,13 +22,16 @@ struct PasteAction: View {
 
     var body: some View {
         if SystemPasteControl.shared.isAvailable {
-            EHPasteButton(onPaste: onPaste) { SystemPasteControl.shared.markUnavailable() }
+            EHPasteButton(style: style, onPaste: onPaste) { SystemPasteControl.shared.markUnavailable() }
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .accessibilityIdentifier(accessibilityID)
         } else {
             EHButton(Loc.t("Вставить", "Paste", "Coller", "Pegar", "Einfügen", "Incolla"),
-                     icon: "doc.on.clipboard", kind: .primary, fillWidth: true,
-                     accessibilityID: accessibilityID, action: onReadAndPaste)
+                     icon: "doc.on.clipboard",
+                     kind: style == .primary ? .primary : .glass,
+                     fillWidth: true,
+                     accessibilityID: accessibilityID,
+                     action: onReadAndPaste)
         }
     }
 }

@@ -23,13 +23,18 @@ import SwiftUI
 
 public struct MicButton: View {
     public enum Status: Sendable { case idle, listening, processing }
+    public enum Kind: Sendable { case primary, glass }
 
     private let status: Status
     private let title: String
+    private let kind: Kind
+    private let accessibilityID: String?
     private let onPressBegan: () -> Void
     private let onPressEnded: () -> Void
     private let onPressCancelled: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.isEnabled) private var isEnabled
     @State private var pulse = false
     /// GestureState (not @State): resets to `false` even when the system CANCELS the gesture
     /// (sheet/alert appears mid-hold, scroll steals the touch), so a press can never be left
@@ -41,12 +46,15 @@ public struct MicButton: View {
     @State private var handledDeliberateEnd = false
 
     /// `title` is the status caption shown inside the pill (the caller keys it off the same status).
-    public init(status: Status, title: String,
+    public init(status: Status, title: String, kind: Kind = .primary,
+                accessibilityID: String? = nil,
                 onPressBegan: @escaping () -> Void,
                 onPressEnded: @escaping () -> Void,
                 onPressCancelled: @escaping () -> Void) {
         self.status = status
         self.title = title
+        self.kind = kind
+        self.accessibilityID = accessibilityID
         self.onPressBegan = onPressBegan
         self.onPressEnded = onPressEnded
         self.onPressCancelled = onPressCancelled
@@ -83,14 +91,17 @@ public struct MicButton: View {
             .frame(minHeight: 50)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Tokens.Space.s20)
-            .background(fill)
+            .background { backgroundFill }
             .clipShape(Capsule())
             .overlay {
                 if status == .listening && reduceMotion {
                     Capsule().strokeBorder(Tokens.Signal.live, lineWidth: 3)
+                } else if kind == .glass && status != .listening {
+                    Capsule().strokeBorder(Tokens.Glass.border, lineWidth: Tokens.Hairline.width)
                 }
             }
         }
+        .opacity(isEnabled ? 1 : 0.4)
         .contentShape(Capsule())
         .scaleEffect(isPressed ? 0.97 : 1.0)
         .animation(.spring(duration: 0.15), value: isPressed)
@@ -125,6 +136,7 @@ public struct MicButton: View {
         // sound cue, so it deliberately gets no second haptic.
         .sensoryFeedback(.impact(weight: .medium), trigger: isPressed) { _, pressed in pressed }
         .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier(accessibilityID ?? "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
             if status == .listening { onPressEnded() } else { onPressBegan() }
@@ -133,18 +145,30 @@ public struct MicButton: View {
         .onChange(of: status) { _, new in pulse = (new == .listening) }
     }
 
-    private var fill: Color {
+    @ViewBuilder private var backgroundFill: some View {
         switch status {
-        case .idle:       Tokens.Surface.invert
-        case .listening:  Tokens.Signal.live
-        case .processing: Tokens.Surface.invert
+        case .listening:
+            Tokens.Signal.live
+        case .idle, .processing:
+            switch kind {
+            case .primary:
+                Tokens.Surface.invert
+            case .glass:
+                if reduceTransparency {
+                    Capsule().fill(Tokens.Surface.primary)
+                } else {
+                    Capsule().fill(Tokens.Material.glass)
+                }
+            }
         }
     }
 
     private var foreground: Color {
         switch status {
-        case .idle, .processing: Tokens.Content.onInvert
-        case .listening:         .white
+        case .listening:
+            .white
+        case .idle, .processing:
+            kind == .primary ? Tokens.Content.onInvert : Tokens.Content.primary
         }
     }
 
@@ -156,7 +180,7 @@ public struct MicButton: View {
             Image(systemName: "waveform")
                 .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
         case .processing:
-            ProgressView().tint(Tokens.Content.onInvert)
+            ProgressView().tint(foreground)
         }
     }
 }
