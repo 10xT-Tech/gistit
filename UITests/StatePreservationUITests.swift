@@ -223,4 +223,25 @@ final class StatePreservationUITests: XCTestCase {
         XCTAssertTrue(segment(app, "getit.mode.translate").isSelected, "Get-it mode was not preserved")
         XCTAssertEqual(app.buttons["getit.action"].label, "Translate")
     }
+
+    /// Cold-launching with a persisted tab (`-selectedTab library`) opens directly on that screen
+    /// with the matching tab bar item selected (rather than resetting to Say it).
+    @MainActor
+    func testPersistedTabRestoresOnLaunch() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-uiTestStubs",
+            "-didCompleteOnboarding", "YES",
+            "-didPrimeMic", "YES",
+            "-interfaceLanguage", "en",
+            "-studiedLanguage", "english",
+            "-targetLanguage", "russian",
+            "-selectedTab", "library",
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.navigationBars["Study"].waitForExistence(timeout: 5),
+                      "app did not restore the persisted Study tab on launch")
+        XCTAssertTrue(app.tab("Study").isSelected, "Study tab item was not selected on restored launch")
+    }
 }

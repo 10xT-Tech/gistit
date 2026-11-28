@@ -14,6 +14,28 @@ import SwiftUI
 import UIKit
 import DesignSystem
 
+/// Persists the active root tab across app restarts (`Prefs.store`, key `"selectedTab"`).
+/// Defaults to `"out"` (Say it), maps legacy `"photo"` to `"in"` (unified Get it), and ignores unknown IDs.
+public enum TabSelection {
+    public static let storageKey = "selectedTab"
+    public static let defaultTab = "out"
+
+    public static func load() -> String { load(from: Prefs.store) }
+
+    public static func load(from defaults: UserDefaults) -> String {
+        guard let stored = defaults.string(forKey: storageKey) else { return defaultTab }
+        if stored == "photo" { return "in" }
+        return TabSwipe.order.contains(stored) ? stored : defaultTab
+    }
+
+    public static func save(_ tab: String) { save(tab, to: Prefs.store) }
+
+    public static func save(_ tab: String, to defaults: UserDefaults) {
+        guard TabSwipe.order.contains(tab) else { return }
+        defaults.set(tab, forKey: storageKey)
+    }
+}
+
 public struct RootView: View {
     @State private var out: VoiceViewModel
     @State private var inbound: InViewModel
@@ -32,7 +54,7 @@ public struct RootView: View {
     @State private var ui = AppUIState()
     @State private var onboarding = OnboardingStore()
     @State private var network: NetworkMonitor
-    @State private var selection = "out"
+    @State private var selection = TabSelection.load()
     /// Swipe-between-tabs paging state (which screen follows the finger, and by how much).
     @State private var pager = TabPager()
     /// The keyboard covers the tab bar, as the system one did (the bar steps out of the safe area).
@@ -90,6 +112,18 @@ public struct RootView: View {
         ]
     }
 
+    private func selectTab(_ tab: String, persist: Bool = true) {
+        selection = tab
+        if persist { TabSelection.save(tab) }
+    }
+
+    private var tabSelectionBinding: Binding<String> {
+        Binding(
+            get: { selection },
+            set: { selectTab($0, persist: true) }
+        )
+    }
+
     /// The selected screen, plus — only while a swipe is uncovering it — the LIVE neighbour beneath.
     /// Off-screen tabs aren't mounted at all (so they're out of VoiceOver and keep the usual
     /// appear/disappear lifecycle); their state lives in the view models, which RootView owns.
@@ -101,7 +135,7 @@ public struct RootView: View {
                 }
             }
         }
-        .glassTabBar(items: tabItems, selection: $selection, isVisible: !keyboardVisible)
+        .glassTabBar(items: tabItems, selection: tabSelectionBinding, isVisible: !keyboardVisible)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
@@ -131,7 +165,7 @@ public struct RootView: View {
             }
             .offset(x: sliding ? pager.offset : 0)
             .shadow(color: .black.opacity(sliding ? 0.22 : 0), radius: 14)
-            .gesture(TabSwipeGesture(tab: tab, pager: pager) { selection = $0 })
+            .gesture(TabSwipeGesture(tab: tab, pager: pager) { selectTab($0, persist: true) })
             .allowsHitTesting(selected)
             .accessibilityHidden(!selected)
             .zIndex(selected ? 1 : 0)
@@ -202,7 +236,7 @@ public struct RootView: View {
                 // "Explain" from Say it / History: switch to Get it and run it in Explain mode.
                 .onChange(of: ui.pendingExplain) { _, request in
                     guard let request else { return }
-                    selection = "in"
+                    selectTab("in", persist: true)
                     inbound.showText(keepPhotoReturn: false)
                     inbound.startExplain(text: request.text, alternatives: request.alternatives)
                     ui.pendingExplain = nil
@@ -258,21 +292,21 @@ public struct RootView: View {
         switch url.host {
         case "seeit", "seeit-translate":
             let targetMode: InViewModel.Mode = url.host == "seeit-translate" ? .translate : .explain
-            selection = "in"
+            selectTab("in", persist: false)
             inbound.routeMode(targetMode)
             photo.routeMode(url.host == "seeit-translate" ? .translate : .explain)
             if CameraPicker.isAvailable { photo.cameraTapped() }   // open the camera straight away
         case "getit", "getit-translate":
-            selection = "in"
+            selectTab("in", persist: false)
             inbound.showText(keepPhotoReturn: false)
             inbound.routeMode(url.host == "getit-translate" ? .translate : .explain)
             inbound.beginVoiceInput()                              // turn the mic on for input
         case "getit-online":
-            selection = "in"
+            selectTab("in", persist: false)
             inbound.routeMode(.online)
             inbound.beginLiveInput()                               // start the live session hands-free
         case "sayit", "sayit-what":
-            selection = "out"
+            selectTab("out", persist: false)
             out.routeMode(url.host == "sayit-what" ? .whatToSay : .howToSay)
             out.beginVoiceInput()
         default:
@@ -287,11 +321,11 @@ public struct RootView: View {
         guard let route = consumeShared() else { return }
         switch route {
         case .explainText(let text):
-            selection = "in"
+            selectTab("in", persist: false)
             inbound.showText(keepPhotoReturn: false)
             inbound.startExplain(text: text)
         case .explainImage(let data):
-            selection = "in"
+            selectTab("in", persist: false)
             inbound.routeMode(.explain)
             photo.routeMode(.explain)
             inbound.showPhoto()

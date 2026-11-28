@@ -8,6 +8,7 @@
 //
 
 import Testing
+import Foundation
 import CoreGraphics
 import Presentation
 
@@ -41,5 +42,29 @@ import Presentation
         #expect(TabSwipe.rowPolicy(for: "library") == .none)          // leading + trailing actions
         #expect(TabSwipe.rowPolicy(for: "history") == .previousOnly)  // trailing delete only
         #expect(TabSwipe.rowPolicy(for: "out") == .any)
+    }
+
+    @Test func tabSelectionPersistsAndValidates() {
+        let suite = "tech.10xt.englishhelper.tests.tabSelection.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(TabSelection.load(from: defaults) == "out")
+
+        for tab in TabSwipe.order {
+            TabSelection.save(tab, to: defaults)
+            #expect(TabSelection.load(from: defaults) == tab)
+        }
+
+        // Legacy removed "photo" tab maps to unified "in" (Get it).
+        defaults.set("photo", forKey: TabSelection.storageKey)
+        #expect(TabSelection.load(from: defaults) == "in")
+
+        // Unknown tab IDs are ignored on save and fall back to default on load.
+        TabSelection.save("library", to: defaults)
+        TabSelection.save("bogus", to: defaults)
+        #expect(TabSelection.load(from: defaults) == "library")
+        defaults.set("bogus", forKey: TabSelection.storageKey)
+        #expect(TabSelection.load(from: defaults) == "out")
     }
 }

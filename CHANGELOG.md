@@ -22,6 +22,10 @@ controls moved to the bottom within easy thumb reach.
 controls on **Online** and the **New phrase** / bottom cards on **Get it**, **Say it**, **Study**, and
 **History** — could tuck underneath the floating Liquid Glass tab bar.
 
+**Remembers your last tab across restarts.** Closing the app and opening it again now brings you back
+to the tab you were on (**Study**, **Say it**, **Get it**, or **History**) instead of resetting to
+**Say it**.
+
 **A first set of cards.** Choose your languages — when you start, or later in Settings — and if you
 have no flashcards yet, Gist It puts five common idioms of the language you learn into flashcards, with
 their translation, an example, synonyms and a note, so your first practice can start right away. Your
