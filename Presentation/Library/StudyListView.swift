@@ -47,6 +47,7 @@ public struct StudyListView: View {
             ScreenBackground()
             contentSection
         }
+        .clearGlassTabBar()
         .navigationTitle(caught ? Loc.t("Пойманные", "Caught") : Loc.t("Во флеш-картах", "In flashcards"))
         .toolbarTitleDisplayMode(.inlineLarge)   // same title row as the main screens
         .toolbar {

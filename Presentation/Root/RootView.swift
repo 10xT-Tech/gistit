@@ -101,11 +101,7 @@ public struct RootView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            if !keyboardVisible {
-                GlassTabBar(items: tabItems, selection: $selection)
-            }
-        }
+        .glassTabBar(items: tabItems, selection: $selection, isVisible: !keyboardVisible)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }

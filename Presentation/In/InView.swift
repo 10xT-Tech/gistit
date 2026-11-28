@@ -70,6 +70,7 @@ public struct InView: View {
                     .scrollDismissesKeyboard(.interactively)
                 }
             }
+            .clearGlassTabBar()
             .navigationTitle(Loc.t("Понять", "Get it"))
             .settingsTrigger()
             .onDisappear { model.screenDisappeared() }

@@ -232,7 +232,7 @@ CHANGELOG.md     user-facing release notes
 
 ## Status
 
-**v2.0.2 (build 7, in development)** — **Get it and See it unified on one screen** (4 tabs: Study · Say it · Get it · History; text, Paste, Camera, Photo library, Voice, and Online live translation together with one-tap Back to photo), **improved Online live reading** (focused active utterance, `Aa` text-size toggle, collapsible Original pane, Jump to live, live timer, labeled direction switches, bottom controls), starter idioms for an empty deck, and the Paste control fallback (see `CHANGELOG.md`).
+**v2.0.2 (build 8, in development)** — **Get it and See it unified on one screen** (4 tabs: Study · Say it · Get it · History; text, Paste, Camera, Photo library, Voice, and Online live translation together with one-tap Back to photo), **improved Online live reading** (focused active utterance, `Aa` text-size toggle, collapsible Original pane, Jump to live, live timer, labeled direction switches, bottom controls), fixed floating tab-bar safe-area clearance across all main tabs, starter idioms for an empty deck, and the Paste control fallback (see `CHANGELOG.md`).
 
 **v2.0.1 (build 1 in TestFlight, going to the App Store; 2.0.0 is live since 2026-11-14)** — the fixes of the 2.0.0 (2) code review (see `CHANGELOG.md`).
 

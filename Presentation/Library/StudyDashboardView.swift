@@ -60,6 +60,7 @@ public struct StudyDashboardView: View {
                     LoadingView(Loc.t("Загружаю…", "Loading…"))
                 }
             }
+            .clearGlassTabBar()
             .navigationTitle(Loc.t("Изучаю", "Study"))
             .settingsTrigger()
             .navigationDestination(isPresented: $showCaught) { StudyListView(model: caught) }

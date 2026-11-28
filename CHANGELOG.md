@@ -18,6 +18,10 @@ a **Hide / Original** toggle when you want the whole screen for translation, a *
 you scroll up, a live session timer, labeled direction switches (`EN → RU` / `RU → EN`), and the listening
 controls moved to the bottom within easy thumb reach.
 
+**Bottom controls stay clear of the tab bar.** Fixed a layout issue where bottom buttons — the listening
+controls on **Online** and the **New phrase** / bottom cards on **Get it**, **Say it**, **Study**, and
+**History** — could tuck underneath the floating Liquid Glass tab bar.
+
 **A first set of cards.** Choose your languages — when you start, or later in Settings — and if you
 have no flashcards yet, Gist It puts five common idioms of the language you learn into flashcards, with
 their translation, an example, synonyms and a note, so your first practice can start right away. Your
