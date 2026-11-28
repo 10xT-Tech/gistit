@@ -37,24 +37,39 @@ public struct StudyDashboardView: View {
             ZStack {
                 ScreenBackground()
                 if let stats = model.stats {
-                    VerticalScrollView {
-                        VStack(spacing: Tokens.Space.s8) {
-                            practiceCard(stats)
-                            listRow(icon: "tray", title: Loc.t("Пойманные", "Caught"),
-                                    subtitle: Loc.t("Сохранённые и распознанные фразы", "Saved and caught phrases"),
-                                    count: stats.caught, id: "study.caught") { showCaught = true }
-                            listRow(icon: "rectangle.stack", title: Loc.t("Во флеш-картах", "In flashcards"),
-                                    subtitle: Loc.t("Фразы, которые вы учите", "The phrases you're learning"),
-                                    count: stats.inStudy, id: "study.studying") { showStudying = true }
-                            if stats.inStudy > 0 || stats.distribution.total > 0 || stats.reviewsByDay.contains(where: { $0.count > 0 }) {
-                                ReviewsCard(days: stats.reviewsByDay)
-                                DistributionCard(distribution: stats.distribution)
+                    let hasCharts = stats.inStudy > 0
+                        || stats.distribution.total > 0
+                        || stats.reviewsByDay.contains(where: { $0.count > 0 })
+                    GeometryReader { geometry in
+                        let topPad = Tokens.Space.s8
+                        let bottomPad = Tokens.Space.s12
+                        VerticalScrollView {
+                            StudyDashboardStack(
+                                spacing: Tokens.Space.s8,
+                                targetHeight: max(0, geometry.size.height - topPad - bottomPad)
+                            ) {
+                                practiceCard(stats)
+                                    .dashboardFlexWeight(hasCharts ? 0.3 : 0, maxExtra: 16)
+                                listRow(icon: "tray", title: Loc.t("Пойманные", "Caught"),
+                                        subtitle: Loc.t("Сохранённые и распознанные фразы", "Saved and caught phrases"),
+                                        count: stats.caught, id: "study.caught") { showCaught = true }
+                                listRow(icon: "rectangle.stack", title: Loc.t("Во флеш-картах", "In flashcards"),
+                                        subtitle: Loc.t("Фразы, которые вы учите", "The phrases you're learning"),
+                                        count: stats.inStudy, id: "study.studying") { showStudying = true }
+                                if hasCharts {
+                                    ReviewsCard(days: stats.reviewsByDay)
+                                        .dashboardFlexWeight(1.4, maxExtra: 52)
+                                    DistributionCard(distribution: stats.distribution)
+                                        .dashboardFlexWeight(1.0, maxExtra: 36)
+                                }
                             }
+                            .padding(.horizontal, Tokens.Space.s16)
+                            .padding(.top, topPad)
+                            .padding(.bottom, bottomPad)
+                            // A sideways swipe over a button must not press it (Study has no tab to its left).
+                            .environment(\.swipeSafeButtons, true)
                         }
-                        .padding(.horizontal, Tokens.Space.s16)
-                        .padding(.vertical, Tokens.Space.s8)
-                        // A sideways swipe over a button must not press it (Study has no tab to its left).
-                        .environment(\.swipeSafeButtons, true)
+                        .scrollBounceBehavior(.basedOnSize)
                     }
                 } else {
                     LoadingView(Loc.t("Загружаю…", "Loading…"))
@@ -99,6 +114,7 @@ public struct StudyDashboardView: View {
             }
             // Always one line, even with nothing to say — the card never changes height.
             let status = practiceStatus(stats)
+            Spacer(minLength: 0)
             Text(status ?? " ")
                 .textStyle(Tokens.Text.subhead)
                 .foregroundStyle(Tokens.Content.secondary)
@@ -120,7 +136,7 @@ public struct StudyDashboardView: View {
                 .disabled(!plan.hasMore)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .padding(Tokens.Space.s16)
         .glassPanel(cornerRadius: Tokens.Radius.card)
     }
@@ -230,33 +246,48 @@ private struct ReviewsCard: View {
                 Spacer(minLength: 0)
                 bars
             }
+            .frame(maxHeight: .infinity, alignment: .bottom)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .padding(Tokens.Space.s16)
         .glassPanel(cornerRadius: Tokens.Radius.card)
     }
 
     private var bars: some View {
         let peak = max(days.map(\.count).max() ?? 0, 1)
-        let height: CGFloat = 36
-        return HStack(alignment: .bottom, spacing: Tokens.Space.s8) {
-            ForEach(Array(days.enumerated()), id: \.offset) { index, day in
-                let isToday = index == days.count - 1
-                VStack(spacing: Tokens.Space.s4) {
-                    ZStack(alignment: .bottom) {
-                        // Baseline: a zero day still shows where its bar would stand.
-                        Capsule().fill(Tokens.Hairline.default).frame(height: 1)
-                        if day.count > 0 {
-                            UnevenRoundedRectangle(topLeadingRadius: Tokens.Chart.barRadius,
-                                                   topTrailingRadius: Tokens.Chart.barRadius)
-                                .fill(isToday ? Tokens.Chart.barEmphasis : Tokens.Chart.bar)
-                                .frame(height: max(3, height * CGFloat(day.count) / CGFloat(peak)))
+        let barWidth: CGFloat = 14
+        let totalWidth = CGFloat(days.count) * barWidth + CGFloat(max(days.count - 1, 0)) * Tokens.Space.s8
+        return VStack(spacing: Tokens.Space.s4) {
+            GeometryReader { geo in
+                let height = max(36, geo.size.height)
+                HStack(alignment: .bottom, spacing: Tokens.Space.s8) {
+                    ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+                        let isToday = index == days.count - 1
+                        ZStack(alignment: .bottom) {
+                            // Baseline: a zero day still shows where its bar would stand.
+                            Capsule().fill(Tokens.Hairline.default).frame(height: 1)
+                            if day.count > 0 {
+                                UnevenRoundedRectangle(topLeadingRadius: Tokens.Chart.barRadius,
+                                                       topTrailingRadius: Tokens.Chart.barRadius)
+                                    .fill(isToday ? Tokens.Chart.barEmphasis : Tokens.Chart.bar)
+                                    .frame(height: max(3, height * CGFloat(day.count) / CGFloat(peak)))
+                            }
                         }
+                        .frame(width: barWidth, height: height, alignment: .bottom)
                     }
-                    .frame(width: 14, height: height, alignment: .bottom)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
+            .frame(width: totalWidth)
+            .frame(minHeight: 36, idealHeight: 36, maxHeight: 80)
+
+            HStack(spacing: Tokens.Space.s8) {
+                ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+                    let isToday = index == days.count - 1
                     Text(weekday(day.day))
                         .textStyle(Tokens.Text.caption2)
                         .foregroundStyle(isToday ? Tokens.Content.primary : Tokens.Content.tertiary)
+                        .frame(width: barWidth)
                 }
             }
         }
@@ -312,10 +343,12 @@ private struct DistributionCard: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
+            Spacer(minLength: 0)
             bar
+            Spacer(minLength: 0)
             legend
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .padding(Tokens.Space.s16)
         .glassPanel(cornerRadius: Tokens.Radius.card)
     }
@@ -367,5 +400,89 @@ private struct DistributionCard: View {
         .minimumScaleFactor(0.75)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Responsive vertical stack
+
+private struct DashboardFlexConfig: Equatable {
+    let weight: CGFloat
+    let maxExtra: CGFloat
+    static let fixed = DashboardFlexConfig(weight: 0, maxExtra: 0)
+}
+
+private struct DashboardFlexKey: LayoutValueKey {
+    static let defaultValue: DashboardFlexConfig = .fixed
+}
+
+private extension View {
+    func dashboardFlexWeight(_ weight: CGFloat, maxExtra: CGFloat) -> some View {
+        layoutValue(key: DashboardFlexKey.self, value: DashboardFlexConfig(weight: weight, maxExtra: maxExtra))
+    }
+}
+
+/// Vertical stack that lays cards out at their natural height when taller than the viewport (so
+/// `VerticalScrollView` scrolls smoothly under large Dynamic Type), and smoothly distributes spare
+/// vertical room across flexible cards when the dashboard fits on one screen — eliminating dead
+/// empty space above the floating tab bar across all iPhone sizes and text scales.
+private struct StudyDashboardStack: Layout {
+    let spacing: CGFloat
+    let targetHeight: CGFloat
+
+    private func heights(for subviews: Subviews, width: CGFloat?) -> [CGFloat] {
+        let base = subviews.map {
+            $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        }
+        let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
+        let naturalTotal = base.reduce(0, +) + gaps
+        var remaining = max(0, targetHeight - naturalTotal)
+        guard remaining > 0 else { return base }
+
+        var result = base
+        var extras = Array(repeating: CGFloat(0), count: subviews.count)
+        let configs = subviews.map { $0[DashboardFlexKey.self] }
+
+        // Water-filling pass: share remaining height proportionally up to each card's maxExtra cap.
+        for _ in 0..<subviews.count where remaining > 0.5 {
+            var activeWeight: CGFloat = 0
+            for i in subviews.indices where configs[i].weight > 0 && extras[i] < configs[i].maxExtra {
+                activeWeight += configs[i].weight
+            }
+            guard activeWeight > 0 else { break }
+            var used: CGFloat = 0
+            for i in subviews.indices where configs[i].weight > 0 && extras[i] < configs[i].maxExtra {
+                let share = remaining * (configs[i].weight / activeWeight)
+                let add = min(share, configs[i].maxExtra - extras[i])
+                extras[i] += add
+                result[i] += add
+                used += add
+            }
+            if used <= 0.01 { break }
+            remaining -= used
+        }
+        return result
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width
+        let cardHeights = heights(for: subviews, width: width)
+        let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
+        let totalHeight = cardHeights.reduce(0, +) + gaps
+        let resolvedWidth = width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return CGSize(width: resolvedWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let cardHeights = heights(for: subviews, width: bounds.width)
+        var y = bounds.minY
+        for (index, subview) in subviews.enumerated() {
+            let h = cardHeights[index]
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: h)
+            )
+            y += h + spacing
+        }
     }
 }
