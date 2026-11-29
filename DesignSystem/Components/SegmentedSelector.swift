@@ -17,6 +17,7 @@ public struct SegmentedSelector<Option: Hashable>: View {
     private let options: [Option]
     private let selected: Option
     private let label: (Option) -> String
+    private let badgeIcon: (Option) -> String?
     /// Optional stable prefix for per-segment accessibility identifiers
     /// ("sayit.mode" → "sayit.mode.howToSay") — labels are localized, so tests address by ID.
     private let accessibilityID: String?
@@ -26,12 +27,14 @@ public struct SegmentedSelector<Option: Hashable>: View {
         _ options: [Option],
         selected: Option,
         label: @escaping (Option) -> String,
+        badgeIcon: @escaping (Option) -> String? = { _ in nil },
         accessibilityID: String? = nil,
         onSelect: @escaping (Option) -> Void
     ) {
         self.options = options
         self.selected = selected
         self.label = label
+        self.badgeIcon = badgeIcon
         self.accessibilityID = accessibilityID
         self.onSelect = onSelect
     }
@@ -41,20 +44,26 @@ public struct SegmentedSelector<Option: Hashable>: View {
             ForEach(options, id: \.self) { option in
                 let isSelected = option == selected
                 Button { onSelect(option) } label: {
-                    Text(label(option))
-                        .font(.system(size: 14, weight: .semibold))
-                        .tracking(-0.1)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(isSelected ? Tokens.Content.onInvert : Tokens.Content.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, Tokens.Space.s8)
-                        .background {
-                            if isSelected {
-                                Capsule().fill(Tokens.Surface.invert)
-                            }
+                    HStack(spacing: Tokens.Space.s4) {
+                        Text(label(option))
+                            .font(.system(size: 14, weight: .semibold))
+                            .tracking(-0.1)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if let icon = badgeIcon(option) {
+                            Image(systemName: icon)
+                                .font(.system(size: 11, weight: .semibold))
                         }
-                        .contentShape(Capsule())
+                    }
+                    .foregroundStyle(isSelected ? Tokens.Content.onInvert : Tokens.Content.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Tokens.Space.s8)
+                    .background {
+                        if isSelected {
+                            Capsule().fill(Tokens.Surface.invert)
+                        }
+                    }
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(accessibilityID.map { "\($0).\(option)" } ?? "")

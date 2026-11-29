@@ -14,9 +14,9 @@ import Presentation
 @Suite struct TabSwipeTests {
 
     @Test func neighboursFollowTheTabBarAndStopAtTheEnds() {
-        #expect(TabSwipe.order == ["library", "camera", "out", "in", "history"])
+        #expect(TabSwipe.order == ["library", "out", "in", "history"])
         #expect(TabSwipe.neighbour(of: "out", .next) == "in")
-        #expect(TabSwipe.neighbour(of: "out", .previous) == "camera")
+        #expect(TabSwipe.neighbour(of: "out", .previous) == "library")
         #expect(TabSwipe.neighbour(of: "library", .previous) == nil)   // first tab
         #expect(TabSwipe.neighbour(of: "history", .next) == nil)       // last tab
         #expect(TabSwipe.neighbour(of: "unknown", .next) == nil)

@@ -96,7 +96,6 @@ public struct RootView: View {
     private var tabItems: [GlassTabBarItem] {
         [
             GlassTabBarItem(id: "library", title: Loc.t("Изучаю", "Study"), systemImage: "rectangle.stack"),
-            GlassTabBarItem(id: "camera", title: Loc.t("Смотреть", "See it"), systemImage: "camera"),
             GlassTabBarItem(id: "out", title: Loc.t("Сказать", "Say it"), systemImage: "mic.fill"),
             GlassTabBarItem(id: "in", title: Loc.t("Понять", "Get it"), systemImage: "character.bubble"),
             GlassTabBarItem(id: "history", title: Loc.t("История", "History"), systemImage: "clock.arrow.circlepath"),
@@ -115,11 +114,7 @@ public struct RootView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            if !keyboardVisible {
-                GlassTabBar(items: tabItems, selection: Bindable(memory).tab)
-            }
-        }
+        .glassTabBar(items: tabItems, selection: Bindable(memory).tab, isVisible: !keyboardVisible)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
@@ -159,9 +154,8 @@ public struct RootView: View {
         switch tab {
         case "library": StudyDashboardView(model: study, caught: library, studying: studying,
                                            list: Bindable(memory).studyList)
-        case "camera": PhotoTranslateView(model: photo)
         case "out": VoiceView(model: out)
-        case "in": InView(model: inbound)
+        case "in": InView(model: inbound, photo: photo)
         default: HistoryView(model: history)
         }
     }
@@ -221,10 +215,11 @@ public struct RootView: View {
                 // A new language pair: an empty deck gets a few idioms of the studied language to start with.
                 .onChange(of: studied.language) { _, _ in seedStarterCards() }
                 .onChange(of: target.language) { _, _ in seedStarterCards() }
-                // "Explain" from See it / History: switch to Get it and run it in Explain mode.
+                // "Explain" from Say it / History: switch to Get it and run it in Explain mode.
                 .onChange(of: ui.pendingExplain) { _, request in
                     guard let request else { return }
                     selection = "in"
+                    inbound.showText(keepPhotoReturn: false)
                     inbound.startExplain(text: request.text, alternatives: request.alternatives)
                     ui.pendingExplain = nil
                 }
@@ -278,11 +273,14 @@ public struct RootView: View {
         guard url.scheme == "englishhelper" else { return }
         switch url.host {
         case "seeit", "seeit-translate":
-            selection = "camera"
+            let targetMode: InViewModel.Mode = url.host == "seeit-translate" ? .translate : .explain
+            selection = "in"
+            inbound.routeMode(targetMode)
             photo.routeMode(url.host == "seeit-translate" ? .translate : .explain)
             if CameraPicker.isAvailable { photo.cameraTapped() }   // open the camera straight away
         case "getit", "getit-translate":
             selection = "in"
+            inbound.showText(keepPhotoReturn: false)
             inbound.routeMode(url.host == "getit-translate" ? .translate : .explain)
             inbound.beginVoiceInput()                              // turn the mic on for input
         case "getit-online":
@@ -299,17 +297,20 @@ public struct RootView: View {
     }
 
     /// Consume a pending shared item (from the Share Extension) and route it to its scenario:
-    /// text → Get it / Explain, image → See it / Explain. No-ops when nothing is pending.
+    /// text → Get it / Explain, image → Get it / Photo Explain. No-ops when nothing is pending.
     /// `routeMode`: session-only, same as handleURL.
     private func handleShared() {
         guard let route = consumeShared() else { return }
         switch route {
         case .explainText(let text):
             selection = "in"
+            inbound.showText(keepPhotoReturn: false)
             inbound.startExplain(text: text)
         case .explainImage(let data):
-            selection = "camera"
+            selection = "in"
+            inbound.routeMode(.explain)
             photo.routeMode(.explain)
+            inbound.showPhoto()
             photo.didPickFromLibrary(data)
         }
     }

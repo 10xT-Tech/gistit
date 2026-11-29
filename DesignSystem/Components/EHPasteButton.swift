@@ -39,20 +39,25 @@ public final class SystemPasteControl {
 }
 
 public struct EHPasteButton: View {
+    public enum Style: Sendable { case primary, glass }
+
     /// What the control takes from the clipboard (it is disabled — greyed out — for anything else).
     /// The caller arms the Paste slot by the SAME list, so the slot never holds a greyed-out control.
     public static let acceptedTypeIdentifiers: [String] = NSString.readableTypeIdentifiersForItemProvider
 
     // @MainActor-isolated so the value is Sendable — NSItemProvider delivers the paste on a
     // background queue and the coordinator hops it back to the main actor.
+    private let style: Style
     private let onPaste: @MainActor (String) -> Void
     private let onUnavailable: @MainActor () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     /// `onPaste` receives the pasted string on the main actor; `onUnavailable` is called when iOS
     /// didn't draw the control (see the header) — show something else in its place.
-    public init(onPaste: @escaping @MainActor (String) -> Void,
+    public init(style: Style = .primary,
+                onPaste: @escaping @MainActor (String) -> Void,
                 onUnavailable: @escaping @MainActor () -> Void = {}) {
+        self.style = style
         self.onPaste = onPaste
         self.onUnavailable = onUnavailable
     }
@@ -61,12 +66,19 @@ public struct EHPasteButton: View {
         // The control takes its colors ONCE, when it is made, and keeps them through a light/dark
         // switch (on a dark screen it stayed a black pill with a white label) — a new scheme makes
         // a new control.
-        Control(onPaste: onPaste, onUnavailable: onUnavailable, scheme: colorScheme)
-            .id(colorScheme)
+        Control(style: style, onPaste: onPaste, onUnavailable: onUnavailable, scheme: colorScheme)
+            .id("\(colorScheme)-\(style)")
+            .overlay {
+                if style == .glass {
+                    Capsule().strokeBorder(Tokens.Glass.border, lineWidth: Tokens.Hairline.width)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 
 private struct Control: UIViewRepresentable {
+    let style: EHPasteButton.Style
     let onPaste: @MainActor (String) -> Void
     let onUnavailable: @MainActor () -> Void
     let scheme: ColorScheme
@@ -76,8 +88,18 @@ private struct Control: UIViewRepresentable {
         let config = UIPasteControl.Configuration()
         config.displayMode = .iconAndLabel
         config.cornerStyle = .capsule
-        config.baseBackgroundColor = UIColor(Tokens.Surface.invert).resolvedColor(with: traits)
-        config.baseForegroundColor = UIColor(Tokens.Content.onInvert).resolvedColor(with: traits)
+        switch style {
+        case .primary:
+            config.baseBackgroundColor = UIColor(Tokens.Surface.invert).resolvedColor(with: traits)
+            config.baseForegroundColor = UIColor(Tokens.Content.onInvert).resolvedColor(with: traits)
+        case .glass:
+            // UIPasteControl enforces contrast against baseBackgroundColor (rejects `.clear`), so use
+            // a solid high-contrast surface matching the glass pill in each appearance.
+            config.baseBackgroundColor = scheme == .dark
+                ? UIColor(red: 0.14, green: 0.14, blue: 0.15, alpha: 1)
+                : UIColor.white
+            config.baseForegroundColor = UIColor(Tokens.Content.primary).resolvedColor(with: traits)
+        }
         let control = UIPasteControl(configuration: config)
         control.target = context.coordinator
         context.coordinator.watch(control)

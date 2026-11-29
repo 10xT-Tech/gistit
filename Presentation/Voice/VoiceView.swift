@@ -43,6 +43,7 @@ public struct VoiceView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
+            .clearGlassTabBar()
             // Screen title matches the tab name ("Say it" / "Сказать") in every language.
             .navigationTitle(Loc.t("Сказать", "Say it"))
             .settingsTrigger()

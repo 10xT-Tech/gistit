@@ -97,7 +97,7 @@ import Presentation
         let memory = relaunch(store)
         memory.tab = "library"
         memory.studyList = .caught
-        memory.tab = "camera"
+        memory.tab = "in"
         memory.tab = "library"
         #expect(memory.studyList == nil)
         #expect(relaunch(store).screen == LastScreen(tab: "library"))
@@ -128,9 +128,9 @@ import Presentation
 
         let launch = relaunch(store)
         #expect(launch.screen == LastScreen(tab: "library", studyList: .caught))
-        launch.tab = "camera"   // what RootView.handleURL does for a See it widget
-        #expect(launch.screen == LastScreen(tab: "camera"))
-        #expect(relaunch(store).screen == LastScreen(tab: "camera"))
+        launch.tab = "in"   // what RootView.handleURL does for a Get it / See it widget
+        #expect(launch.screen == LastScreen(tab: "in"))
+        #expect(relaunch(store).screen == LastScreen(tab: "in"))
     }
 
     @Test func aStoredTabThatNoLongerExistsIsForgotten() throws {

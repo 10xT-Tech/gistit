@@ -215,19 +215,29 @@ final class StatePreservationUITests: XCTestCase {
         XCTAssertEqual(historyRowCount(app), 1, "a hidden extra request was made")
     }
 
-    /// See it: the Explain/Translate mode choice must survive a tab round-trip.
+    /// Unified Get it: shows the always-visible Translate/Explain button plus all 4 source buttons
+    /// (Paste / Take a photo / From library / Speak) and preserves mode across tab switches.
     @MainActor
-    func testSeeItModeSurvivesTabSwitch() throws {
+    func testGetItUnifiedSourcesAndModeSurviveTabSwitch() throws {
         let app = launchApp()
-        openTab(app, "See it")
-        let translate = segment(app, "seeit.mode.translate")
+        openTab(app, "Get it")
+        XCTAssertTrue(app.buttons["getit.action"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["getit.paste"].exists)
+        XCTAssertTrue(app.buttons["getit.camera"].exists)
+        XCTAssertTrue(app.buttons["getit.library"].exists)
+        XCTAssertTrue(app.buttons["getit.mic"].exists)
+
+        let translate = segment(app, "getit.mode.translate")
         XCTAssertTrue(translate.waitForExistence(timeout: 5))
         translate.tap()
+        XCTAssertEqual(app.buttons["getit.action"].label, "Translate")
+        XCTAssertFalse(app.buttons["getit.action"].isEnabled)
 
         openTab(app, "Say it")
-        openTab(app, "See it")
+        openTab(app, "Get it")
 
-        XCTAssertTrue(segment(app, "seeit.mode.translate").isSelected, "See-it mode was not preserved")
+        XCTAssertTrue(segment(app, "getit.mode.translate").isSelected, "Get-it mode was not preserved")
+        XCTAssertEqual(app.buttons["getit.action"].label, "Translate")
     }
 
     // MARK: Ending the app and opening it again (GST-16)
@@ -267,7 +277,7 @@ final class StatePreservationUITests: XCTestCase {
     @MainActor
     func testEachMainTabIsReopened() throws {
         var app = launchApp()
-        for name in ["Study", "See it", "Get it", "History", "Say it"] {
+        for name in ["Study", "Get it", "History", "Say it"] {
             openTab(app, name)
             app = reopen(app)
             XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 10),
@@ -309,25 +319,15 @@ final class StatePreservationUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Caught"].exists, "a list left for another tab came back")
     }
 
-    /// Get it / See it: the mode chosen on the selector is the mode the screen opens in.
+    /// Get it: the mode chosen on the selector is the mode the screen opens in after a relaunch.
     @MainActor
-    func testGetItAndSeeItModesAreReopened() throws {
+    func testGetItModeIsReopened() throws {
         var app = launchApp(pinModes: false)
         openTab(app, "Get it")
         let getItTranslate = segment(app, "getit.mode.translate")
         XCTAssertTrue(getItTranslate.waitForExistence(timeout: 5))
         XCTAssertFalse(getItTranslate.isSelected, "Explain is where Get it starts")
         getItTranslate.tap()
-        openTab(app, "See it")
-        let seeItTranslate = segment(app, "seeit.mode.translate")
-        XCTAssertTrue(seeItTranslate.waitForExistence(timeout: 5))
-        seeItTranslate.tap()
-
-        app = reopen(app, pinModes: false)
-        XCTAssertTrue(app.navigationBars["See it"].waitForExistence(timeout: 10), "See it was not reopened")
-        XCTAssertTrue(segment(app, "seeit.mode.translate").isSelected, "See it didn't open in its mode")
-        openTab(app, "Get it")
-        XCTAssertTrue(segment(app, "getit.mode.translate").isSelected, "Get it didn't open in its mode")
 
         app = reopen(app, pinModes: false)
         XCTAssertTrue(app.navigationBars["Get it"].waitForExistence(timeout: 10), "Get it was not reopened")

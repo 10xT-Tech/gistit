@@ -23,6 +23,7 @@ public struct HistoryView: View {
                 ScreenBackground()
                 contentSection
             }
+            .clearGlassTabBar()
             .navigationTitle(Loc.t("История", "History"))
             .settingsTrigger()
             .navigationDestination(for: HistoryEntry.self) { entry in
@@ -156,6 +157,7 @@ private struct HistoryDetailView: View {
             .padding(Tokens.Space.s20)
         }
         .background(ScreenBackground())
+        .clearGlassTabBar()
         .navigationTitle(kindTitle(entry.kind))
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.loadSavedState() }

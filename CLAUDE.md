@@ -24,6 +24,11 @@ live sessions keep their audio; swipe-to-delete).
 - **This codebase is yours — decide for yourself how to build it.** Refactor as you go: when the
   task touches code that is awkward, duplicated or no longer fits, reshape it rather than working
   around it, keeping the architecture below and the tests green.
+- **Collaborative agent config (Antigravity + Claude Code).** Antigravity uses `GEMINI.md`,
+  `Backend/GEMINI.md`, and `.agents/skills/` alongside this `CLAUDE.md`. `CLAUDE.md` remains the
+  shared living status/history log; when changing core architecture, build/test commands, schema
+  versions, or cross-layer contracts, keep `GEMINI.md`, `Backend/GEMINI.md`, and `.agents/skills/`
+  in sync too (keeping `GEMINI.md` under 20 KB).
 
 ## Architecture — Clean Architecture, dependency rule strictly inward
 
@@ -146,7 +151,15 @@ read in Release. Credentials reach the adapters as `RequestAuthorizing` (Claude)
 
 ## Current Status
 
-**The app reopens on the screen it was closed on (GST-16, 2.0.2 (7)).** `Presentation/Root/LastScreen.swift`:
+**Unified Get it + See it screen & improved Online reading (GST-15, `2.0.2 (11)`).** Understanding in the studied language now lives on ONE **Get it** tab instead of separate Get it / See it tabs; the tab bar is 4 tabs (`Study · Say it · Get it · History`, `TabSwipe.order = ["library", "out", "in", "history"]`). On **Get it** (`InView` + `InViewModel` composing `PhotoTranslateViewModel`):
+- Top `SegmentedSelector` (`Explain | Translate | Online`, with a subtle monochrome `lock` icon on Online for Free users).
+- Text / idle layout: `GlassField` → **always-visible** primary button (`Translate` / `Explain`, disabled while field is empty) → hairline divider `"or choose a source"` → **4 equal stacked glass buttons** (`Paste` / `Take a photo` / `From library` / `Speak`). All four source buttons auto-run immediately in the selected mode (pasting calls `submit()` directly without a second tap). `EHPasteButton` and `MicButton` gained `.glass` style variants (`Say it` stays `.primary` unchanged); `InViewModel.canPaste` drives the dedicated `getit.paste` button while `getit.action` is always the mode action.
+- Photo flow (`PhotoWorkflowContent` in `PhotoTranslateView.swift`): taking or picking a photo auto-runs immediately in the current mode (`Translate` or `Explain`), replacing the text composer with a dismissible photo preview (`×`) and results; toggling `Explain ↔ Translate` uses the photo's per-mode cache. Tapping `lightbulb` on any translated photo block runs `InViewModel.explainPhraseFromPhoto` (text Explain without photo context) with a one-tap **`Back to photo`** chip (`getit.backToPhoto`) that returns to the cached photo and restores its mode. Free-plan Explain limits also offer a one-tap **`Translate for free`** fallback.
+- Lock Screen widget deep links (`seeit`, `seeit-translate`, `getit`, `getit-translate`, `getit-online`) and `ShareExtension` (`.explainText`, `.explainImage`) all route to `"in"` with session-only `routeMode`.
+- **Improved Online screen (`LiveTranscriptView`):** collapsible compact Original pane with non-overlapping header (`showLiveOriginal`, persisted) → focused Translation pane where past blocks render in `Tokens.Content.secondary` and the active utterance stands out in `Tokens.Content.primary` (slightly larger + medium weight) with a top fade gradient when scrolled, 3-step `Aa` font-size toggle (`LiveFontSize`, persisted), live status header (green dot, direction summary, `TimelineView` session timer), annotated direction dividers (`── RU → EN ──` / `── EN → RU ──`, `TranscriptFormatting.annotateDirectionBoundaries`, keeping raw `SonioxTokenAccumulator.boundary` unchanged for History/tests), floating **`Jump to live`** pill when scrolled up, and controls (`Pause / Listen / EN|RU`) moved to the bottom for thumb reach.
+- **Floating tab-bar safe-area clearance & Study dashboard polish:** On iOS 26/27, `NavigationStack` does not inherit an outer `.safeAreaInset(edge: .bottom)` applied outside it. `GlassTabBar` now exposes `.glassTabBar(items:selection:isVisible:)` (measures live `UITabBar`'s `bounds.height - safeAreaInsets.bottom`, publishes `@Environment(\.glassTabBarHeight)`, overlays `GlassTabBar` at `.bottom`) and `.clearGlassTabBar()` (applied inside all 6 tab `NavigationStack` roots & pushed destinations: `InView`, `VoiceView`, `StudyDashboardView`, `StudyListView`, `HistoryView`, `HistoryDetailView`), pinned by `NoSidewaysScrollUITests.testBottomControlsClearTheTabBar()`. `StudyDashboardView` uses `StudyDashboardStack` (`Layout`) to fill spare height cleanly above the tab bar and displays enlarged (`Tokens.Text.largeTitle`), symmetrically centered stat counters.
+
+**The app reopens on the screen it was closed on (GST-16, PR #21).** `Presentation/Root/LastScreen.swift`:
 `LastScreen` (a main tab + on Study the pushed list, `StudyList` `.caught` / `.studying`) and
 `ScreenMemory` (`@Observable`, RootView's one instance: `RootView.selection` and the Study dashboard's
 `list` binding are its `tab` / `studyList`). Stored in `Prefs.store` under `lastScreen` ("library/caught",
@@ -155,7 +168,7 @@ the app away, the main case. `LastScreen.opening(stored:onboarded:tabs:)` is THE
 the opening screen (a later "back to the start after a day away" goes there): nothing stored / onboarding
 not done / a tab id not in `TabSwipe.order` (the tab set changes — GST-15) → Say it; an unknown list → its
 tab's root; a value not used is overwritten at once, so it never comes back a launch later. RESTORED: the
-tab, the Study list, and the Say it / Get it / See it mode (the screens' own `selectMode` memory — nothing
+tab, the Study list, and the Say it / Get it mode (the screens' own `selectMode` memory — nothing
 new). NOT restored, on purpose: a practice session, the paywall, Settings, an Online session (Get it opens
 in Online, microphone off), any sheet, an open card, a History detail, the request / result on screen.
 Leaving Study still closes its list (`ScreenMemory.tab` drops it — it used to be the view's own `@State`);
@@ -199,7 +212,7 @@ opens `mergeOffer` (`MergeOfferSheet`) with the merged card worked out AT ONCE �
 look-alike as `NotDuplicatePair` — those pairs only); a failed check shows why, with Try again (or
 Subscribe) and still "separate".
 
-**v2.0.2 (on `main` — PR #13 merged `caught-marks`; 2.0.2 (1) uploaded to TestFlight 2026-11-19, 2.0.2 (2) — "Check all for merge (N)" — the same day, 2.0.2 (3) 2026-11-20 — final "not duplicates" marks, Fix cards counts, the incomplete cards; 2.0.2 (4) the same day — Caught marks only once checked; 2.0.2 (5) — articles inside a phrase ignored; 2.0.2 (6) 2026-11-23 — starter cards for an empty deck; 2.0.2 (7) — the app reopens on the screen it was closed on (GST-16, PR #21; on `main` only, not uploaded)) — the
+**v2.0.2 (on `main` — PR #13 merged `caught-marks`; 2.0.2 (1) uploaded to TestFlight 2026-11-19, 2.0.2 (2) — "Check all for merge (N)" — the same day, 2.0.2 (3) 2026-11-20 — final "not duplicates" marks, Fix cards counts, the incomplete cards; 2.0.2 (4) the same day — Caught marks only once checked; 2.0.2 (5) — articles inside a phrase ignored; 2.0.2 (6) 2026-11-23 — starter cards for an empty deck; 2.0.2 (7) — GST-16 reopen on last screen, PR #21; 2.0.2 (11) 2026-11-28 — GST-15 unified Get it + See it, improved Online reading, GlassTabBar safe-area clearance, Study dashboard layout & centered counters, merged with GST-16 and uploaded to TestFlight) — the
 Caught marks / moving by merge / strict verb-noun / duplicate statistics above, and the Paste slot.** Say it / Get it show ONE slot next to the mic: the mode's action,
 or — empty field + text on the clipboard — Paste (`PasteAction`, Presentation/Support, shared by both
 screens). Paste is normally the SYSTEM control (`EHPasteButton` = `UIPasteControl`: its tap is the consent,

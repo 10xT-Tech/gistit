@@ -4,12 +4,30 @@ Release notes for **Gist It** (formerly EnglishHelper), written for the people w
 
 ## 2.0.2 — in development
 
-**Gist It opens where you left it.** Close the app on **Study**, **See it**, **Get it** or **History** —
+**Get it and See it on one screen.** Text, clipboard, voice, photos and Online live translation now live
+together on **Get it**, leaving four tabs at the bottom (**Study · Say it · Get it · History**). Type a
+phrase and tap **Translate** or **Explain** — or pick one of the four sources right below (**Paste**,
+**Take a photo**, **From library**, **Speak**): all four run right away in the current mode without an
+extra tap. Tap the lightbulb on any phrase from a photo to explain it on the same screen, and tap **Back
+to photo** to return to the photo without re-running it. All Lock Screen widgets and the Share sheet keep
+opening the exact scenario you picked.
+
+**Easier to follow Online live translation.** The current sentence in the translation pane now stands out
+from earlier lines, with a soft top fade, a three-step **Aa** text-size toggle for reading across a table,
+a **Hide / Original** toggle when you want the whole screen for translation, a **Jump to live** button if
+you scroll up, a live session timer, labeled direction switches (`EN → RU` / `RU → EN`), and the listening
+controls moved to the bottom within easy thumb reach.
+
+**Gist It opens where you left it.** Close the app on **Study**, **Get it** or **History** —
 swiped away, or put aside for a long while — and next time it opens on that screen, not on **Say it**.
-If you were in **Caught** or **In flashcards**, it opens in that list; **Get it** and **See it** open in
+If you were in **Caught** or **In flashcards**, it opens in that list; **Get it** opens in
 the mode you chose. A Lock Screen widget, the Share sheet or the Online banner still opens its own
 screen. What was only for the moment starts fresh: a practice session, Settings, the subscription
 offer, an open card, a running Online session.
+
+**Cleaner layout across the main screens.** Fixed a layout issue where bottom controls (such as Online's
+listening bar and **New phrase**) could tuck underneath the floating Liquid Glass tab bar, and refined the
+**Study** dashboard with larger centered counters and balanced vertical spacing above the tab bar.
 
 **A first set of cards.** Choose your languages — when you start, or later in Settings — and if you
 have no flashcards yet, Gist It puts five common idioms of the language you learn into flashcards, with

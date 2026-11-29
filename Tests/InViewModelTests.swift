@@ -495,9 +495,8 @@ import Presentation
 
     // MARK: Paste affordance (the action button doubles as Paste while the field is empty)
 
-    /// Empty field + text on the clipboard → the action button is PASTE; tapping it fills the
-    /// field and the button flips back to the mode action — WITHOUT auto-running the request
-    /// (the user submits deliberately with a second tap).
+    /// Empty field + text on the clipboard → Paste fills the field and immediately runs the
+    /// selected mode (Translate / Explain) without needing a second tap.
     @Test func emptyFieldWithClipboardShowsPasteAndPastes() async throws {
         let pasteboard = MockPasteboard(text: "break a leg")
         let vm = makeVM(pasteboard: pasteboard)
@@ -506,11 +505,11 @@ import Presentation
         #expect(vm.hasActionAvailable)
         vm.pasteIntoInput("break a leg")                  // what the system paste control delivers
         #expect(vm.source == "break a leg")
-        #expect(!vm.showsPasteAction)                     // now it's Translate/Explain again
+        #expect(!vm.showsPasteAction)
         #expect(vm.hasActionAvailable)
-        #expect(vm.phase == .idle)                        // paste never submits…
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(vm.phase == .idle)                        // …not even asynchronously
+        #expect(vm.phase == .processing)                  // auto-submits immediately
+        try await waitUntil { vm.phase == .result }
+        #expect(vm.phase == .result)
     }
 
     /// A whitespace-only clipboard reports hasText=true but has nothing usable: one tap must flip
@@ -543,16 +542,17 @@ import Presentation
         #expect(vm.showsPasteAction)
     }
 
-    /// iOS couldn't draw its paste control (`SystemPasteControl`), so the slot is the app's own
-    /// Paste button: it reads the clipboard itself and fills the field — without submitting.
-    @Test func theAppsOwnPasteButtonReadsTheClipboard() async {
+    /// iOS couldn't draw its paste control (`SystemPasteControl`), so the button is the app's own
+    /// Paste button: it reads the clipboard itself, fills the field, and auto-submits.
+    @Test func theAppsOwnPasteButtonReadsTheClipboard() async throws {
         let vm = makeVM(pasteboard: MockPasteboard(text: "break a leg"))
         vm.refreshClipboardState()
         #expect(vm.showsPasteAction)
         await vm.pasteFromClipboard()
         #expect(vm.source == "break a leg")
-        #expect(!vm.showsPasteAction)                     // Translate/Explain again
-        #expect(vm.phase == .idle)
+        #expect(!vm.showsPasteAction)
+        try await waitUntil { vm.phase == .result }
+        #expect(vm.phase == .result)
     }
 
     /// What was typed while iOS was asking stays: the answer doesn't overwrite it.
@@ -678,6 +678,65 @@ import Presentation
         #expect(routedVM.showMicPriming)
         routedVM.confirmPriming()
         #expect(routedVM.isListening)                             // hands-free promise kept
+    }
+
+    /// Unified screen: explaining a phrase from a photo keeps the photo context cached for one-tap
+    /// return and restores the mode the photo was viewed in.
+    @Test func explainPhraseFromPhotoOffersReturnAndRestoresPhotoMode() async throws {
+        let vm = makeVM()
+        vm.selectMode(.translate)
+        vm.showPhoto()
+        #expect(vm.showsPhoto)
+        #expect(!vm.canReturnToPhoto)
+
+        vm.explainPhraseFromPhoto("Mind the gap")
+        #expect(!vm.showsPhoto)
+        #expect(vm.canReturnToPhoto)
+        #expect(vm.mode == .explain)
+        #expect(vm.source == "Mind the gap")
+        try await waitUntil { vm.phase == .result }
+
+        vm.returnToPhoto()
+        #expect(vm.showsPhoto)
+        #expect(!vm.canReturnToPhoto)
+        #expect(vm.mode == .translate)
+    }
+
+    /// Dedicated Paste button (`canPaste`) stays enabled whenever clipboard has text and no request
+    /// or dictation is running, independently of whether the text field already holds text.
+    @Test func dedicatedPasteButtonReflectsClipboardState() {
+        let board = MockPasteboard(text: "hello")
+        let vm = makeVM(pasteboard: board)
+        vm.refreshClipboardState()
+        #expect(vm.canPaste)
+        vm.source = "typed"
+        #expect(vm.canPaste)
+        board.text = nil
+        vm.refreshClipboardState()
+        #expect(!vm.canPaste)
+    }
+
+    /// Online reading preferences (original visibility and subtitle font size) cycle and persist.
+    @Test func onlineReadingPreferencesPersist() {
+        UserDefaults.standard.removeObject(forKey: "liveShowOriginal")
+        UserDefaults.standard.removeObject(forKey: "liveFontSize")
+        let vm = makeVM()
+        #expect(vm.showLiveOriginal)
+        #expect(vm.liveFontSize == .regular)
+
+        vm.toggleLiveOriginal()
+        vm.cycleLiveFontSize()
+        #expect(!vm.showLiveOriginal)
+        #expect(vm.liveFontSize == .large)
+
+        let second = makeVM()
+        #expect(!second.showLiveOriginal)
+        #expect(second.liveFontSize == .large)
+
+        second.cycleLiveFontSize()
+        #expect(second.liveFontSize == .subtitles)
+        second.cycleLiveFontSize()
+        #expect(second.liveFontSize == .regular)
     }
 }
 
