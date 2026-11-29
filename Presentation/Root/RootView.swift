@@ -14,28 +14,6 @@ import SwiftUI
 import UIKit
 import DesignSystem
 
-/// Persists the active root tab across app restarts (`Prefs.store`, key `"selectedTab"`).
-/// Defaults to `"out"` (Say it), maps legacy `"photo"` to `"in"` (unified Get it), and ignores unknown IDs.
-public enum TabSelection {
-    public static let storageKey = "selectedTab"
-    public static let defaultTab = "out"
-
-    public static func load() -> String { load(from: Prefs.store) }
-
-    public static func load(from defaults: UserDefaults) -> String {
-        guard let stored = defaults.string(forKey: storageKey) else { return defaultTab }
-        if stored == "photo" { return "in" }
-        return TabSwipe.order.contains(stored) ? stored : defaultTab
-    }
-
-    public static func save(_ tab: String) { save(tab, to: Prefs.store) }
-
-    public static func save(_ tab: String, to defaults: UserDefaults) {
-        guard TabSwipe.order.contains(tab) else { return }
-        defaults.set(tab, forKey: storageKey)
-    }
-}
-
 public struct RootView: View {
     @State private var out: VoiceViewModel
     @State private var inbound: InViewModel
@@ -54,7 +32,13 @@ public struct RootView: View {
     @State private var ui = AppUIState()
     @State private var onboarding = OnboardingStore()
     @State private var network: NetworkMonitor
-    @State private var selection = TabSelection.load()
+    /// The screen the app is on — the main tab and the list open on Study — kept for the next launch
+    /// (LastScreen.swift).
+    @State private var memory = ScreenMemory()
+    /// False until the launch's own destination (a widget link, a shared item) has been routed: no
+    /// screen is mounted before that, so the remembered screen never shows up — and never runs its
+    /// `onAppear` — under a link that replaces it.
+    @State private var launchRouted = false
     /// Swipe-between-tabs paging state (which screen follows the finger, and by how much).
     @State private var pager = TabPager()
     /// The keyboard covers the tab bar, as the system one did (the bar steps out of the safe area).
@@ -102,6 +86,12 @@ public struct RootView: View {
 
     // MARK: Main screens
 
+    /// The selected main tab — remembered between launches.
+    private var selection: String {
+        get { memory.tab }
+        nonmutating set { memory.tab = newValue }
+    }
+
     /// The tab bar items, left to right — the order MUST match `TabSwipe.order`.
     private var tabItems: [GlassTabBarItem] {
         [
@@ -112,30 +102,19 @@ public struct RootView: View {
         ]
     }
 
-    private func selectTab(_ tab: String, persist: Bool = true) {
-        selection = tab
-        if persist { TabSelection.save(tab) }
-    }
-
-    private var tabSelectionBinding: Binding<String> {
-        Binding(
-            get: { selection },
-            set: { selectTab($0, persist: true) }
-        )
-    }
-
     /// The selected screen, plus — only while a swipe is uncovering it — the LIVE neighbour beneath.
     /// Off-screen tabs aren't mounted at all (so they're out of VoiceOver and keep the usual
     /// appear/disappear lifecycle); their state lives in the view models, which RootView owns.
     private var mainScreens: some View {
         ZStack {
+            if !launchRouted { ScreenBackground() }   // the launch surface, for one more moment
             ForEach(TabSwipe.order, id: \.self) { tab in
-                if tab == selection || tab == pager.revealed(under: selection) {
+                if launchRouted, tab == selection || tab == pager.revealed(under: selection) {
                     mainScreen(tab)
                 }
             }
         }
-        .glassTabBar(items: tabItems, selection: tabSelectionBinding, isVisible: !keyboardVisible)
+        .glassTabBar(items: tabItems, selection: Bindable(memory).tab, isVisible: !keyboardVisible)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
@@ -165,7 +144,7 @@ public struct RootView: View {
             }
             .offset(x: sliding ? pager.offset : 0)
             .shadow(color: .black.opacity(sliding ? 0.22 : 0), radius: 14)
-            .gesture(TabSwipeGesture(tab: tab, pager: pager) { selectTab($0, persist: true) })
+            .gesture(TabSwipeGesture(tab: tab, pager: pager) { selection = $0 })
             .allowsHitTesting(selected)
             .accessibilityHidden(!selected)
             .zIndex(selected ? 1 : 0)
@@ -173,7 +152,8 @@ public struct RootView: View {
 
     @ViewBuilder private func screen(_ tab: String) -> some View {
         switch tab {
-        case "library": StudyDashboardView(model: study, caught: library, studying: studying)
+        case "library": StudyDashboardView(model: study, caught: library, studying: studying,
+                                           list: Bindable(memory).studyList)
         case "out": VoiceView(model: out)
         case "in": InView(model: inbound, photo: photo)
         default: HistoryView(model: history)
@@ -217,9 +197,11 @@ public struct RootView: View {
                 }
                 .task {
                     // Cold launch (onChange won't fire for the initial active state). A widget URL
-                    // that arrived while the boot splash was up is buffered by the App — route it now.
+                    // that arrived while the boot splash was up is buffered by the App — route it now,
+                    // BEFORE the first screen is mounted: a link wins over the remembered screen.
                     if let url = consumeLaunchURL() { handleURL(url) }
                     handleShared()
+                    launchRouted = true
                 }
                 // Rebuild ONLY the tab content when the interface language changes — re-running every
                 // screen's `Loc.t(...)`. Scoped here (not the whole body) so the Settings sheet and
@@ -236,7 +218,7 @@ public struct RootView: View {
                 // "Explain" from Say it / History: switch to Get it and run it in Explain mode.
                 .onChange(of: ui.pendingExplain) { _, request in
                     guard let request else { return }
-                    selectTab("in", persist: true)
+                    selection = "in"
                     inbound.showText(keepPhotoReturn: false)
                     inbound.startExplain(text: request.text, alternatives: request.alternatives)
                     ui.pendingExplain = nil
@@ -292,21 +274,21 @@ public struct RootView: View {
         switch url.host {
         case "seeit", "seeit-translate":
             let targetMode: InViewModel.Mode = url.host == "seeit-translate" ? .translate : .explain
-            selectTab("in", persist: false)
+            selection = "in"
             inbound.routeMode(targetMode)
             photo.routeMode(url.host == "seeit-translate" ? .translate : .explain)
             if CameraPicker.isAvailable { photo.cameraTapped() }   // open the camera straight away
         case "getit", "getit-translate":
-            selectTab("in", persist: false)
+            selection = "in"
             inbound.showText(keepPhotoReturn: false)
             inbound.routeMode(url.host == "getit-translate" ? .translate : .explain)
             inbound.beginVoiceInput()                              // turn the mic on for input
         case "getit-online":
-            selectTab("in", persist: false)
+            selection = "in"
             inbound.routeMode(.online)
             inbound.beginLiveInput()                               // start the live session hands-free
         case "sayit", "sayit-what":
-            selectTab("out", persist: false)
+            selection = "out"
             out.routeMode(url.host == "sayit-what" ? .whatToSay : .howToSay)
             out.beginVoiceInput()
         default:
@@ -321,11 +303,11 @@ public struct RootView: View {
         guard let route = consumeShared() else { return }
         switch route {
         case .explainText(let text):
-            selectTab("in", persist: false)
+            selection = "in"
             inbound.showText(keepPhotoReturn: false)
             inbound.startExplain(text: text)
         case .explainImage(let data):
-            selectTab("in", persist: false)
+            selection = "in"
             inbound.routeMode(.explain)
             photo.routeMode(.explain)
             inbound.showPhoto()

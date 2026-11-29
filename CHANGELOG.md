@@ -18,13 +18,16 @@ a **Hide / Original** toggle when you want the whole screen for translation, a *
 you scroll up, a live session timer, labeled direction switches (`EN → RU` / `RU → EN`), and the listening
 controls moved to the bottom within easy thumb reach.
 
-**Bottom controls stay clear of the tab bar.** Fixed a layout issue where bottom buttons — the listening
-controls on **Online** and the **New phrase** / bottom cards on **Get it**, **Say it**, **Study**, and
-**History** — could tuck underneath the floating Liquid Glass tab bar.
+**Gist It opens where you left it.** Close the app on **Study**, **Get it** or **History** —
+swiped away, or put aside for a long while — and next time it opens on that screen, not on **Say it**.
+If you were in **Caught** or **In flashcards**, it opens in that list; **Get it** opens in
+the mode you chose. A Lock Screen widget, the Share sheet or the Online banner still opens its own
+screen. What was only for the moment starts fresh: a practice session, Settings, the subscription
+offer, an open card, a running Online session.
 
-**Remembers your last tab across restarts.** Closing the app and opening it again now brings you back
-to the tab you were on (**Study**, **Say it**, **Get it**, or **History**) instead of resetting to
-**Say it**.
+**Cleaner layout across the main screens.** Fixed a layout issue where bottom controls (such as Online's
+listening bar and **New phrase**) could tuck underneath the floating Liquid Glass tab bar, and refined the
+**Study** dashboard with larger centered counters and balanced vertical spacing above the tab bar.
 
 **A first set of cards.** Choose your languages — when you start, or later in Settings — and if you
 have no flashcards yet, Gist It puts five common idioms of the language you learn into flashcards, with
