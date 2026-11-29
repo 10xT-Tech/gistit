@@ -106,6 +106,15 @@ Tests: `xcodebuild test -scheme EnglishHelper -destination 'platform=iOS Simulat
 (unit tests only — fast). The XCUI suite is a separate, slow scheme:
 `xcodebuild test -scheme EnglishHelperUITests -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0'`
 
+App Store screenshots: `tools/appstore/make.sh` (needs `CLAUDE_API_KEY` + network) shoots the screens on
+the 6.9" and 6.3" iOS 27 simulators (`AppStoreScreenshotUITests`: studied French, native English; Say it /
+Get it are REAL Claude answers via the DEBUG `-screenshotLiveLLM`, the photo comes from
+`tools/appstore/notice.swift` through `-screenshotPhoto <path>`, Online is the scripted
+`ScreenshotDeck.liveSession`, Study is `-screenshotDeck`) and frames them (`tools/appstore/frame.swift`:
+headline + phone running off the bottom, opaque PNG at the store size; captions and order in
+`tools/appstore/captions.tsv`) into `docs/marketing/appstore/screenshots-6.9` / `-6.3`.
+`make.sh frame` re-frames the last shots after a caption change.
+
 ## Config & secrets
 `AppConfig` reads `CLAUDE_MODEL` (+ optional `CLAUDE_FAST_MODEL`, `SONIOX_MODEL` — defaults to
 `stt-rt-v5`, `AMPLITUDE_API_KEY` — analytics, Amplitude project "GistIt", EU data center, `SENTRY_DSN` — crash reporting, Sentry project `10xt/gistit`, started first in `EnglishHelperApp.init`). Both are split by build channel: `AppDistribution` (Data) resolves `production` (App Store) / `testflight` / `local` (Xcode: DEBUG, Simulator or a build with `embedded.mobileprovision`) → Sentry `environment` + release `bundle@version+build`; Amplitude event + user properties `environment`, `app_build` (`app_version` comes from the SDK). It also reads the credentials from the app's Info.plist,

@@ -298,9 +298,14 @@ public final class AppContainer: Sendable {
             let deck = ScreenshotDeck.make()
             let expressions = MockExpressionRepository(seed: deck.expressions)
             let reviewCards = MockReviewCardRepository(seed: deck.cards, logs: deck.logs)
+            // `-screenshotLiveLLM`: real answers from Claude (the development key) for the Say it / Get it shots.
+            let llm: any LLMClient = ProcessInfo.processInfo.arguments.contains("-screenshotLiveLLM")
+                ? ClaudeLLMClient(apiKey: config.claudeAPIKey ?? "", model: config.claudeModel,
+                                  fastModel: config.claudeFastModel, baseURL: config.claudeBaseURL)
+                : StubLLMClient(latency: .milliseconds(800))
             return AppContainer(
                 config: config,
-                llm: StubLLMClient(latency: .milliseconds(800)),
+                llm: llm,
                 speechRecognizer: StubSpeechRecognizing(),
                 speechRecognizerEN: StubSpeechRecognizing(),
                 speechSynthesizer: StubSpeechSynthesizing(),
@@ -310,6 +315,7 @@ public final class AppContainer: Sendable {
                 history: MockHistoryRepository(),
                 exporter: MockDeckExporting(),
                 storageReader: DeckStorageUsageReader(phrases: expressions, cards: reviewCards),
+                liveTranslating: MockLiveTranslating(script: .init(updates: ScreenshotDeck.liveSession)),
                 subscriptions: UnlimitedAccess()
             )
         }

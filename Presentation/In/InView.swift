@@ -98,6 +98,10 @@ public struct InView: View {
                 )
                 .ignoresSafeArea()
             }
+            #if DEBUG
+            // App Store screenshots: `-screenshotPhoto <path>` loads that file as if picked from the library.
+            .task { await loadScreenshotPhoto() }
+            #endif
             .onChange(of: libraryItem) { _, item in
                 guard let item else { return }
                 Task {
@@ -120,6 +124,21 @@ public struct InView: View {
             }
         }
     }
+
+    #if DEBUG
+    private static var screenshotPhotoLoaded = false
+
+    private func loadScreenshotPhoto() async {
+        let args = ProcessInfo.processInfo.arguments
+        guard !Self.screenshotPhotoLoaded, let index = args.firstIndex(of: "-screenshotPhoto"), index + 1 < args.count,
+              let data = FileManager.default.contents(atPath: args[index + 1]),
+              let prepared = await ImagePreparation.prepare(data) else { return }
+        Self.screenshotPhotoLoaded = true
+        syncPhotoModeWithCurrent()
+        model.showPhoto()
+        photo.didPickFromLibrary(prepared)
+    }
+    #endif
 
     private var saveErrorBinding: Binding<Bool> {
         Binding(
