@@ -2,7 +2,18 @@
 
 Release notes for **Gist It** (formerly EnglishHelper), written for the people who use it.
 
-## 2.0.2 — in development
+## 2.0.2
+
+**In short**
+
+- **Get it and See it are one screen** — text, clipboard, voice, photos and live translation in one place; four tabs instead of five.
+- **Online translation is easier to read** — the current sentence stands out, text size in three steps, controls at the bottom.
+- **Gist It opens where you left it.**
+- **Five starter cards** — idioms of your language for a new, empty deck.
+- **Caught shows what's new** — new phrases move to flashcards in one tap; look-alikes of your cards move by a merge.
+- **Clearer duplicates and Fix cards** — statistics, final "not duplicates" marks, incomplete cards you can fix one by one.
+- **The Paste button works reliably** — no more empty gap, right colors in dark mode.
+
 
 **Get it and See it on one screen.** Text, clipboard, voice, photos and Online live translation now live
 together on **Get it**, leaving four tabs at the bottom (**Study · Say it · Get it · History**). Type a
@@ -15,7 +26,7 @@ opening the exact scenario you picked.
 **Easier to follow Online live translation.** The current sentence in the translation pane now stands out
 from earlier lines, with a soft top fade, a three-step **Aa** text-size toggle for reading across a table,
 a **Hide / Original** toggle when you want the whole screen for translation, a **Jump to live** button if
-you scroll up, a live session timer, labeled direction switches (`EN → RU` / `RU → EN`), and the listening
+you scroll up, a live session timer, labeled direction switches (EN → RU / RU → EN), and the listening
 controls moved to the bottom within easy thumb reach.
 
 **Gist It opens where you left it.** Close the app on **Study**, **Get it** or **History** —
