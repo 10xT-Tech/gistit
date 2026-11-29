@@ -100,6 +100,10 @@ xcodebuild test -scheme EnglishHelperUITests \
 cd Backend && npm test
 ```
 
+App Store screenshots: `tools/appstore/make.sh` (real Claude answers — needs `CLAUDE_API_KEY` and the
+network) → `docs/marketing/appstore/screenshots-6.9` / `-6.3`; captions in `tools/appstore/captions.tsv`,
+`make.sh frame` re-frames without reshooting.
+
 ## Workspace Skills (`.agents/skills/`)
 
 Activate these skills for structured project procedures:

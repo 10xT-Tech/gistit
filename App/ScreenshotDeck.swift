@@ -12,6 +12,32 @@ import Foundation
 import Domain
 
 enum ScreenshotDeck {
+    /// Get it → Online: a station announcement and a chat at the ticket desk, French → English, the last
+    /// words still coming in.
+    static let liveSession: [LiveTranslationText] = {
+        let fr = [
+            "Mesdames et messieurs, le TGV numéro 6214 à destination de Lyon partira avec un retard d'environ vingt minutes.",
+            "Nous vous prions de nous excuser pour la gêne occasionnée.",
+            "Bonjour, je voudrais échanger mon billet pour le train suivant, c'est possible ?",
+            "Oui, bien sûr. Il reste des places dans celui de 15 h 42, voiture 7.",
+        ]
+        let en = [
+            "Ladies and gentlemen, TGV number 6214 to Lyon will depart about twenty minutes late.",
+            "We apologise for any inconvenience.",
+            "Hello, I'd like to change my ticket for the next train — is that possible?",
+            "Yes, of course. There are still seats on the 3:42 pm, carriage 7.",
+        ]
+        let tailFR = "Je vous l'imprime tout de"
+        let tailEN = "I'll print it for you"
+        return [
+            LiveTranslationText(originalFinal: fr[0], originalPending: "", translationFinal: en[0], translationPending: ""),
+            LiveTranslationText(originalFinal: fr[0...2].joined(separator: "\n\n"), originalPending: "",
+                                translationFinal: en[0...2].joined(separator: "\n\n"), translationPending: ""),
+            LiveTranslationText(originalFinal: fr.joined(separator: "\n\n"), originalPending: "\n\n" + tailFR,
+                                translationFinal: en.joined(separator: "\n\n"), translationPending: "\n\n" + tailEN),
+        ]
+    }()
+
     struct Phrase {
         let fr: String, en: String, example: String, synonyms: [String], note: String
     }
