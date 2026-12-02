@@ -42,6 +42,12 @@ final class FlashcardsUITests: XCTestCase {
 
         let start = app.buttons["flashcards.start"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
+        // GST-17: the tile counts the CARDS never studied — the phrase's two — not the phrases in
+        // flashcards (the In-flashcards row's 1).
+        let notStarted = app.descendants(matching: .any)["flashcards.notStarted"]
+        XCTAssertTrue(notStarted.waitForExistence(timeout: 3))
+        XCTAssertTrue(notStarted.label.hasPrefix("2"), "not studied yet: \(notStarted.label)")
+        XCTAssertTrue(app.buttons["study.studying"].label.hasSuffix(": 1"))
         attach(app, "dashboard")
         start.tap()
 
@@ -68,6 +74,8 @@ final class FlashcardsUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["All done for today — come back tomorrow."].waitForExistence(timeout: 3))
         XCTAssertFalse(start.isEnabled)
+        // The recognition card was answered; the recall card is still waiting for its first practice.
+        XCTAssertTrue(notStarted.label.hasPrefix("1"), "not studied yet: \(notStarted.label)")
         attach(app, "dashboard-after")
 
         // In flashcards: the phrase's status — recognition answered twice and graduated, recall untouched.

@@ -150,6 +150,12 @@ public struct StudyStats: Sendable, Equatable {
     /// The last `StudyStats.days` days, oldest first; the last entry is today.
     public let reviewsByDay: [DailyReviews]
     public var reviewsToday: Int { reviewsByDay.last?.count ?? 0 }
+    /// Cards in flashcards that have never taken part in practice: never answered (`ReviewState.new`
+    /// — a card leaves it only with its first answer). Cards, not phrases: a phrase just moved in
+    /// counts twice, one whose recognition card is under way counts its recall card. A card drawn into
+    /// today's set but not answered yet is still one. The practice tile's third number (GST-17: it
+    /// showed the phrases in flashcards, the same number as the In-flashcards row under it).
+    public var notStarted: Int { distribution.new }
 
     public static let days = 7
 

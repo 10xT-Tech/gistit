@@ -466,6 +466,39 @@ struct SplitMix64: RandomNumberGenerator {
         #expect(stats.distribution == CardDistribution(new: 0, learning: 0, young: 1, mature: 1))
         #expect(stats.reviewsByDay.map(\.count) == [0, 0, 0, 0, 1, 0, 2])   // the 30-day-old answer is out
         #expect(stats.reviewsByDay.last?.day == calendar.startOfDay(for: now))
+        #expect(stats.notStarted == 0)   // both cards answered — none waits for its first practice
+    }
+
+    /// The practice tile's third number (GST-17): the CARDS in flashcards never answered — not the
+    /// phrases in flashcards (the In-flashcards row's number). A card drawn into today's set but not
+    /// answered is still one; its first answer takes it out.
+    @Test func notStartedCountsTheCardsNeverAnswered() async throws {
+        let fresh = expression("fresh"), halfway = expression("halfway", ageDays: 3)
+        let known = expression("known", ageDays: 40), caught = expression("caught")
+        let gone = expression("gone")   // deleted from the list: its leftover cards don't count
+        let halfwayRecognition = ReviewCard(expressionID: halfway.id, direction: .recognition, state: .learning,
+                                            due: now.addingTimeInterval(day), stability: 1, difficulty: 5, step: 1,
+                                            reps: 1, lastReview: now.addingTimeInterval(-day),
+                                            firstReview: now.addingTimeInterval(-day))
+        let cards = newCards(fresh, movedAt: now.addingTimeInterval(-day))
+            + [halfwayRecognition, ReviewCard(expressionID: halfway.id, direction: .recall, due: now.addingTimeInterval(-3 * day))]
+            + [review(known, .recognition, dueInDays: 3), review(known, .recall, dueInDays: 10)]
+            + newCards(gone, movedAt: now.addingTimeInterval(-day))
+        let (sut, _) = make([fresh, halfway, known, caught], cards: cards)
+
+        let stats = try await sut.stats(now: now)
+        #expect(stats.inStudy == 3)
+        #expect(stats.notStarted == 3)   // fresh × 2 + halfway's recall
+        #expect(stats.notStarted == stats.distribution.new)
+
+        // Drawn into today's set, not answered yet: still never studied.
+        let set = try await sut.queue(now: now)
+        let drawnNew = try #require(set.first { $0.card.state == .new }).card
+        #expect(try await sut.stats(now: now).notStarted == 3)
+
+        // The first answer takes the card out — whatever the answer.
+        _ = try await sut.rate(drawnNew, .again, now: now)
+        #expect(try await sut.stats(now: now.addingTimeInterval(60)).notStarted == 2)
     }
 
     @Test func deletingAnExpressionDeletesItsCards() async throws {
