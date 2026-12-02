@@ -2,6 +2,12 @@
 
 Release notes for **Gist It** (formerly EnglishHelper), written for the people who use it.
 
+## 2.0.3
+
+**How many cards you haven't started.** The **Flashcards** block on **Study** used to repeat the number
+of phrases from the **In flashcards** row below it. Its third number now tells you how many cards you
+have **not studied yet** — cards that have never come up in a practice and been answered.
+
 ## 2.0.2
 
 **In short**
@@ -39,10 +45,6 @@ offer, an open card, a running Online session.
 **Cleaner layout across the main screens.** Fixed a layout issue where bottom controls (such as Online's
 listening bar and **New phrase**) could tuck underneath the floating Liquid Glass tab bar, and refined the
 **Study** dashboard with larger centered counters and balanced vertical spacing above the tab bar.
-
-**How many cards you haven't started.** The **Flashcards** block on **Study** used to repeat the number
-of phrases from the **In flashcards** row below it. Its third number now tells you how many cards you
-have **not studied yet** — cards that have never come up in a practice and been answered.
 
 **A first set of cards.** Choose your languages — when you start, or later in Settings — and if you
 have no flashcards yet, Gist It puts five common idioms of the language you learn into flashcards, with
