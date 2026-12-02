@@ -380,8 +380,10 @@ back by deleting or merging the phrase (past days would change after the fact), 
 fitting FSRS. The goal follows the same rule — `studied` = every card answered today, in the deck or not
 (it counted only the cards still there: deleting a phrase turned "5 of 5, reached" into "4 of 5" and Start
 drew one more card, while the bars' "today" still said 5). `stats(now:)` feeds
-`StudyDashboardView`/`StudyDashboardViewModel` (Study tab root): practice tile (due / new / in study;
-Start — free plan → lock + paywall), Caught + In-flashcards rows, reviews per day (7 bars, today emphasised),
+`StudyDashboardView`/`StudyDashboardViewModel` (Study tab root): practice tile (due / new in the set /
+not studied yet = `StudyStats.notStarted`, the CARDS never answered — `ReviewState.new`, a card drawn
+into today's set but unanswered included; GST-17: it showed the phrases in flashcards, the In-flashcards
+row's number; Start — free plan → lock + paywall), Caught + In-flashcards rows, reviews per day (7 bars, today emphasised),
 cards by stage (new/learning/young/mature at 21 d) — `Tokens.Chart.stage`: grey for not yet learned,
 green for learned (mature only), validated with the dataviz validator for both modes; "N of M
 learned". The dashboard layout is FIXED (the user asked): every block keeps its size in every state —

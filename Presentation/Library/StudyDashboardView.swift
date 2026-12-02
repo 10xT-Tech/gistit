@@ -2,7 +2,7 @@
 //  StudyDashboardView.swift
 //  EnglishHelper — Presentation
 //
-//  The Study tab: a learning dashboard. Practice (due today, new, expressions in flashcards, Start —
+//  The Study tab: a learning dashboard. Practice (due today, new in the set, cards never studied, Start —
 //  free: flashcards are on the device), the Caught and In-flashcards lists (pushed), answers per day for the last week, and how the
 //  cards are distributed by stage. Charts follow the dataviz rules: the reviews bars are one series
 //  (one tone, today emphasised); the stages use the validated `Tokens.Chart.stage` set — not yet
@@ -110,9 +110,12 @@ public struct StudyDashboardView: View {
             }
             GoalProgress(plan: plan)
             HStack(alignment: .top, spacing: Tokens.Space.s8) {
-                StatTile(value: plan.due, label: Loc.t("к повторению", "to review"))
-                StatTile(value: plan.nextSet.new, label: Loc.t("новых в наборе", "new in the set"))
-                StatTile(value: stats.inStudy, label: Loc.t("фраз в обучении", "phrases in study"))
+                StatTile(value: plan.due, label: Loc.t("к повторению", "to review"), id: "flashcards.due")
+                StatTile(value: plan.nextSet.new, label: Loc.t("новых в наборе", "new in the set"),
+                         id: "flashcards.newInSet")
+                // Not "phrases in flashcards" — the In-flashcards row below already says that (GST-17).
+                StatTile(value: stats.notStarted, label: Loc.t("ещё не изучались", "not studied yet"),
+                         id: "flashcards.notStarted")
             }
             .frame(maxWidth: .infinity, alignment: .center)
             // Always one line, even with nothing to say — the card never changes height.
@@ -213,6 +216,7 @@ public struct StudyDashboardView: View {
 private struct StatTile: View {
     let value: Int
     let label: String
+    let id: String
 
     var body: some View {
         VStack(alignment: .center, spacing: 2) {
@@ -232,6 +236,7 @@ private struct StatTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(id)
     }
 }
 
