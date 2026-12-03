@@ -160,6 +160,26 @@ read in Release. Credentials reach the adapters as `RequestAuthorizing` (Claude)
 
 ## Current Status
 
+**The day's numbers follow the calendar day (GST-18, for 2.0.3).** The app stays in memory past midnight
+(open, or a night in the background) and Study kept the day before's count — answered today, the goal,
+today's bar — until a relaunch: the dashboard counted on `onAppear` / Settings closing only, and
+`onAppear` doesn't run again when the app comes back from the background. Now: a day-scoped number
+remembers the calendar day it was counted for (`FlashcardsUseCase.calendarDay(of:)` — the interactor's
+calendar, midnight to midnight; `StudyDashboardViewModel` / `FlashcardSessionViewModel.countedDay`), and
+`RootView.onDayMayHaveChanged` (Presentation/Support/DayChange.swift: `scenePhase` → active,
+`NSCalendarDayChanged`, `UIApplication.significantTimeChangeNotification`) calls
+`StudyDashboardViewModel.refreshIfDayChanged()` — at the ROOT, so it works whatever tab is on screen. It
+counts again only when today is another day (the triggers fire on every return and twice at midnight;
+never before the first count — the launch preload); an open session follows: studying → today's answers
+per card (the day's limit of 3) and the goal line are recounted, the card on screen stays; FINISHED → the
+session closes (its "come back tomorrow" set was the day before's; the dashboard shows the new day).
+`FlashcardsInteractor`'s default calendar is `Calendar.autoupdatingCurrent` — `.current` is a snapshot
+taken at launch, so a new time zone left midnight where the app started. Never capture "today" once: a
+screen that shows a day's numbers keeps the day it counted and compares it. Unit: `DayChangeTests` (a
+Moscow calendar — 23:30 and 00:05 local are one UTC day). XCUI: `FlashcardsUITests
+.testTheDashboardFollowsTheNewDay` — DEBUG `-uiTestNextDayOnReturn` (`UITestClock`, App) moves the Study
+clock a day ahead each time the app goes to the background.
+
 **Unified Get it + See it screen & improved Online reading (GST-15, `2.0.2 (11)`).** Understanding in the studied language now lives on ONE **Get it** tab instead of separate Get it / See it tabs; the tab bar is 4 tabs (`Study · Say it · Get it · History`, `TabSwipe.order = ["library", "out", "in", "history"]`). On **Get it** (`InView` + `InViewModel` composing `PhotoTranslateViewModel`):
 - Top `SegmentedSelector` (`Explain | Translate | Online`, with a subtle monochrome `lock` icon on Online for Free users).
 - Text / idle layout: `GlassField` → **always-visible** primary button (`Translate` / `Explain`, disabled while field is empty) → hairline divider `"or choose a source"` → **4 equal stacked glass buttons** (`Paste` / `Take a photo` / `From library` / `Speak`). All four source buttons auto-run immediately in the selected mode (pasting calls `submit()` directly without a second tap). `EHPasteButton` and `MicButton` gained `.glass` style variants (`Say it` stays `.primary` unchanged); `InViewModel.canPaste` drives the dedicated `getit.paste` button while `getit.action` is always the mode action.

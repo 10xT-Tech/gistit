@@ -4,6 +4,13 @@ Release notes for **Gist It** (formerly EnglishHelper), written for the people w
 
 ## 2.0.3
 
+**Today's numbers start over at midnight.** If Gist It stayed open — or waiting in the background —
+past midnight, **Study** kept showing the day before: the cards answered, the daily goal, today's bar in
+**Reviews**. Only closing the app and opening it again put that right. Now the numbers switch to the new
+day as soon as you come back to the app, or right at midnight if **Study** is on screen. A practice left
+finished overnight closes by itself, and today's set waits on **Study**. When your time zone changes,
+the day moves with it.
+
 **How many cards you haven't started.** The **Flashcards** block on **Study** used to repeat the number
 of phrases from the **In flashcards** row below it. Its third number now tells you how many cards you
 have **not studied yet** — cards that have never come up in a practice and been answered.

@@ -6,7 +6,8 @@
 //  in flashcards): dashboard → Caught → swipe a phrase right into flashcards → back → Start → Show
 //  answer → Good (a 10-minute learning step, so it comes back) → Show answer → Good (graduates) → done
 //  → the dashboard counts the two answers. Plus: Move all, deleting from In flashcards, the paywall,
-//  Fix cards, and look-alikes: merged when moved from Caught, or found and merged by Find duplicates.
+//  Fix cards, look-alikes: merged when moved from Caught, or found and merged by Find duplicates — and
+//  a new day under the running app (GST-18): back from the background, Study counts the new day.
 //
 
 import XCTest
@@ -97,6 +98,71 @@ final class FlashcardsUITests: XCTestCase {
         attach(app, "card-preview")
         app.buttons["cardPreview.done"].tap()
         XCTAssertTrue(status.waitForExistence(timeout: 3), "looking at the card changed its progress")
+    }
+
+    /// GST-18: the app stays in memory past midnight. The day's practice is done ("come back tomorrow"),
+    /// the app goes to the background and comes back the next day — the same process, no relaunch
+    /// (`-uiTestNextDayOnReturn`: the Study clock moves a day ahead each time the app goes to the
+    /// background). Study counts the new day: the recall card is waiting, Start is on again.
+    func testTheDashboardFollowsTheNewDay() {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-uiTestStubs", "-uiTestNextDayOnReturn", "-didCompleteOnboarding", "YES", "-didPrimeMic", "YES",
+            "-interfaceLanguage", "en", "-studiedLanguage", "english", "-targetLanguage", "russian",
+        ]
+        app.launch()
+        app.tab("Study").tap()
+
+        XCTAssertTrue(app.buttons["study.caught"].waitForExistence(timeout: 5))
+        app.buttons["study.caught"].tap()
+        XCTAssertTrue(app.navigationBars["Caught"].waitForExistence(timeout: 3))
+        let row = app.cells.containing(NSPredicate(format: "label BEGINSWITH 'I appreciate it'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        row.swipeRight()
+        let learn = app.buttons["Learn"]
+        if learn.waitForExistence(timeout: 2) { learn.tap() }
+        XCTAssertTrue(row.waitForNonExistence(timeout: 3), "the phrase stayed in Caught")
+        app.navigationBars["Caught"].buttons.element(boundBy: 0).tap()
+
+        // Today: recognition twice (the 10-minute step comes back), graduated — the recall card waits
+        // for another day.
+        let start = app.buttons["flashcards.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        start.tap()
+        let reveal = app.buttons["flashcards.reveal"]
+        let good = app.buttons["flashcards.rate.good"]
+        for _ in 0..<2 {
+            XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+            reveal.tap()
+            XCTAssertTrue(good.waitForExistence(timeout: 3))
+            good.tap()
+        }
+        XCTAssertTrue(app.staticTexts["All done for today"].waitForExistence(timeout: 3))
+        app.buttons["Close"].firstMatch.tap()
+        let comeBack = app.staticTexts["All done for today — come back tomorrow."]
+        XCTAssertTrue(comeBack.waitForExistence(timeout: 3))
+        XCTAssertFalse(start.isEnabled)
+        attach(app, "today-done")
+
+        // A night in the background.
+        XCUIDevice.shared.press(.home)
+        let away = Date().addingTimeInterval(10)
+        while app.state == .runningForeground, Date() < away { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertNotEqual(app.state, .runningForeground, "the app didn't go to the background")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+
+        // The next day, in the same process: counted again without a relaunch.
+        XCTAssertTrue(comeBack.waitForNonExistence(timeout: 5), "Study still shows the day before")
+        XCTAssertTrue(start.waitForExistence(timeout: 3))
+        let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: start)
+        wait(for: [enabled], timeout: 5)
+        XCTAssertEqual(start.label, "Start", "nothing is answered on the new day")
+        attach(app, "next-day")
+
+        start.tap()
+        XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Я ценю это"].exists, "the new day's card is the recall one")
     }
 
     /// Caught → Move new (no question: both phrases are new) empties the list; In flashcards then lists

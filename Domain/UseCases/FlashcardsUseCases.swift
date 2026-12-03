@@ -176,6 +176,10 @@ public protocol FlashcardsUseCase: Sendable {
     func queue(now: Date, extra: Bool) async throws -> [Flashcard]
     /// How many times each card was answered today (the day's per-card limit).
     func answersToday(now: Date) async throws -> [UUID: Int]
+    /// The calendar day `now` is in — midnight to midnight in the user's time zone — the day every
+    /// "today" above counts. A screen that keeps a day's numbers compares it with the day it counted
+    /// (GST-18: the app stays in memory past midnight, and the numbers must follow the day).
+    func calendarDay(of now: Date) -> Range<Date>
     /// Move a caught expression into flashcards (both directions). No-op if it's already there.
     func enroll(_ expressionID: UUID, now: Date) async throws
     /// Expressions that are in flashcards — everything else is on the Caught list.
@@ -213,10 +217,13 @@ public struct FlashcardsInteractor: FlashcardsUseCase {
     private let analytics: (any AnalyticsTracking)?
     public let learnAhead: TimeInterval = 20 * 60   // Anki's default
 
+    /// `calendar`: the days are counted in it. The default FOLLOWS the user's settings — a new time
+    /// zone (a flight, the phone setting it by itself) moves midnight with it. `Calendar.current` is a
+    /// snapshot taken when the app started: the days stayed in the old time zone until a relaunch.
     public init(expressions: ExpressionRepository, cards: ReviewCardRepository, scheduler: FSRS = FSRS(),
                 dailyGoal: @escaping @Sendable () -> Int = { DailyGoalOptions.default },
                 days: PracticeDayStoring = InMemoryPracticeDayStore(),
-                calendar: Calendar = .current,
+                calendar: Calendar = .autoupdatingCurrent,
                 makeRandom: @escaping @Sendable () -> any RandomNumberGenerator = { SystemRandomNumberGenerator() },
                 analytics: (any AnalyticsTracking)? = nil) {
         self.expressions = expressions
@@ -395,7 +402,7 @@ public struct FlashcardsInteractor: FlashcardsUseCase {
     }
 
     /// The calendar day `now` is in, midnight to midnight.
-    private func calendarDay(of now: Date) -> Range<Date> {
+    public func calendarDay(of now: Date) -> Range<Date> {
         let start = calendar.startOfDay(for: now)
         return start..<(calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400))
     }

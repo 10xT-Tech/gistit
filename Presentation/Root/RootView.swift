@@ -187,6 +187,12 @@ public struct RootView: View {
                     handleShared()   // warm foreground (already-running app)
                     Task { await subscription.refresh() }   // a renewal / expiry while we were away
                 }
+                // The app kept running past midnight (open, or a night in the background), or the time
+                // zone changed: the Study numbers and an open practice session are a day's — count them
+                // for the new day (GST-18). Here, not on the dashboard: the Study tab needn't be on screen.
+                .onDayMayHaveChanged {
+                    Task { await study.refreshIfDayChanged() }
+                }
                 .task {
                     #if DEBUG
                     // Screenshots / UI tests: open the subscription offer or Settings straight away.

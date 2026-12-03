@@ -82,7 +82,9 @@ public struct StudyDashboardView: View {
             .settingsTrigger()
             .navigationDestination(isPresented: shows(.caught)) { StudyListView(model: caught) }
             .navigationDestination(isPresented: shows(.studying)) { StudyListView(model: studying) }
-            // Every return here (launch, tab switch, back from a list, a closed session) re-counts.
+            // Every return here (launch, tab switch, back from a list, a closed session) re-counts. A new
+            // day under the running app is RootView's (`onDayMayHaveChanged`): `onAppear` doesn't run
+            // when the app comes back from the background.
             .onAppear { Task { await model.load() } }
             // The goal is set in Settings (a sheet over this screen): re-count when it closes.
             .onChange(of: ui.showSettings) { _, shown in if !shown { Task { await model.load() } } }
