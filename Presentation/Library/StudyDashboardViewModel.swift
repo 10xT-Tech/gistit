@@ -28,6 +28,10 @@ public final class StudyDashboardViewModel {
     private var starterTask: Task<Void, Never>?
     /// Starter cards are being asked for: the empty dashboard says so.
     public private(set) var preparingStarter = false
+    /// The calendar day `stats` count for (nil until the first count).
+    private var countedDay: Range<Date>?
+    /// A recount for a new day is under way (the triggers come in pairs at midnight).
+    private var recounting = false
 
     public init(flashcards: any FlashcardsUseCase, pronounce: any PlayPronunciationUseCase,
                 fixCards: (any FixCardsUseCase)? = nil, starterCards: (any StarterCardsUseCase)? = nil,
@@ -64,7 +68,26 @@ public final class StudyDashboardViewModel {
     public func settleStarter() async { await starterTask?.value }
 
     public func load() async {
-        if let stats = try? await flashcards.stats(now: now()) { self.stats = stats }
+        let now = now()
+        if let stats = try? await flashcards.stats(now: now) {
+            self.stats = stats
+            countedDay = flashcards.calendarDay(of: now)
+        }
+    }
+
+    /// The calendar day may have changed while the app kept running — back from the background, midnight
+    /// with the app open, a new time zone, the clock put right (RootView calls this on each,
+    /// `onDayMayHaveChanged`). The numbers are a day's: once today is another day they are counted
+    /// again, and the practice session open over the dashboard follows the day too — a finished one is
+    /// closed, its set was the day before's. GST-18: nothing re-counted (`onAppear` doesn't run again
+    /// when the app comes back), so the day's count stayed the day before's until a relaunch.
+    /// Never counted yet → nothing to do: the launch's own count is under way.
+    public func refreshIfDayChanged() async {
+        if let session, !(await session.refreshIfDayChanged()), self.session === session { self.session = nil }
+        guard !recounting, let countedDay, countedDay != flashcards.calendarDay(of: now()) else { return }
+        recounting = true
+        defer { recounting = false }
+        await load()
     }
 
     /// Open a practice session — `extra`: today's goal is met, an extra set beyond it. The paywall

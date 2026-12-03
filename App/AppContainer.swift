@@ -427,7 +427,20 @@ public final class AppContainer: Sendable {
     @MainActor
     public func makeStudyDashboardViewModel() -> StudyDashboardViewModel {
         StudyDashboardViewModel(flashcards: flashcards, pronounce: pronounce, fixCards: fixCards,
-                                starterCards: starterCards)
+                                starterCards: starterCards, now: Self.studyClock())
+    }
+
+    /// The Study clock (the dashboard's and its practice sessions'): the real one. In DEBUG,
+    /// `-uiTestNextDayOnReturn` moves it a day ahead each time the app goes to the background — XCUI's
+    /// way to change the day under the running app (GST-18, `UITestClock`).
+    private static func studyClock() -> () -> Date {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-uiTestNextDayOnReturn") {
+            let clock = UITestClock.shared
+            return { clock.now() }
+        }
+        #endif
+        return Date.init
     }
 
     @MainActor
