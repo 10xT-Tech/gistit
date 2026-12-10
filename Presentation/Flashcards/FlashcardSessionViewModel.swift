@@ -30,7 +30,7 @@ public final class FlashcardSessionViewModel: Identifiable {
     public private(set) var intervals: [ReviewRating: TimeInterval] = [:]
     public private(set) var isPlaying = false
     public private(set) var errorMessage: String?
-    /// Today against the goal — refreshed at the start and the end of every set.
+    /// Today against the goal — refreshed at the start and the end of every set, and on a new day.
     public private(set) var plan: DailyPlan?
     /// Fixing the card on screen with the model (the wand); nil when Fix cards isn't wired.
     public let cardFix: CardFixModel?
@@ -38,6 +38,8 @@ public final class FlashcardSessionViewModel: Identifiable {
     private var queue: [Flashcard] = []
     /// Answers per card today — this session's and earlier ones'.
     private var answersToday: [UUID: Int] = [:]
+    /// The calendar day `answersToday` and `plan` count for (nil until the first count).
+    private var countedDay: Range<Date>?
     private var isSaving = false
     private var playTask: Task<Void, Never>?
     private let flashcards: any FlashcardsUseCase
@@ -78,9 +80,11 @@ public final class FlashcardSessionViewModel: Identifiable {
         phase = .loading
         errorMessage = nil
         do {
-            queue = try await flashcards.queue(now: now(), extra: extra)
-            answersToday = (try? await flashcards.answersToday(now: now())) ?? [:]
-            plan = try? await flashcards.stats(now: now()).today
+            let now = now()
+            queue = try await flashcards.queue(now: now, extra: extra)
+            answersToday = (try? await flashcards.answersToday(now: now)) ?? [:]
+            plan = try? await flashcards.stats(now: now).today
+            countedDay = flashcards.calendarDay(of: now)
             advance()
         } catch {
             errorMessage = Loc.t("Не удалось загрузить карточки.", "Couldn't load the cards.")
@@ -112,7 +116,9 @@ public final class FlashcardSessionViewModel: Identifiable {
                     self.queue.append(Flashcard(card: next, expression: expression ?? card.expression))
                 }
                 if self.queue.isEmpty {
-                    self.plan = try? await self.flashcards.stats(now: self.now()).today
+                    let now = self.now()
+                    self.plan = try? await self.flashcards.stats(now: now).today
+                    self.countedDay = self.flashcards.calendarDay(of: now)
                 }
                 self.advance()
             } catch {
@@ -120,6 +126,23 @@ public final class FlashcardSessionViewModel: Identifiable {
                                           "Couldn't save the answer. Try again.")
             }
         }
+    }
+
+    /// The calendar day may have changed with the session open — midnight passed, or a night in the
+    /// background (the dashboard passes on RootView's triggers). A new day counts today's answers per
+    /// card (the day's limit) and the goal line again; the card on screen and the rest of the set stay —
+    /// answered now, they count for the new day. Returns false when the session is over: its finished
+    /// set ("come back tomorrow") was the day before's, and the new day starts on the dashboard.
+    @discardableResult
+    public func refreshIfDayChanged() async -> Bool {
+        let now = now()
+        let today = flashcards.calendarDay(of: now)
+        guard let countedDay, countedDay != today else { return true }
+        if phase == .finished { return false }
+        self.countedDay = today
+        answersToday = (try? await flashcards.answersToday(now: now)) ?? [:]
+        plan = try? await flashcards.stats(now: now).today
+        return true
     }
 
     /// Speak the studied-language expression (tap again to stop).
